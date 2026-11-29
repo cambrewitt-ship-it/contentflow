@@ -6,6 +6,16 @@ import sizeOf from 'image-size';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { createSupabaseWithToken } from '@/lib/supabaseServer';
+import { getRequestAppUrl } from '@/lib/requestAppUrl';
+import {
+  VIDEO_LABEL_HEIGHT,
+  drawPlayButton,
+  drawVideoPlaceholder,
+  drawVideoPortalLabel,
+  getVideoFrameDataUrl,
+  isVideoMedia,
+  portalPostUrl,
+} from '@/lib/pdfVideo';
 
 // Helper function to load font files from filesystem
 function loadFont(fontFileName: string): string {
@@ -300,7 +310,7 @@ export async function POST(request: NextRequest) {
     // Fetch client data with logo
     const { data: client, error: clientError } = await supabase
       .from('clients')
-      .select('name, logo_url')
+      .select('name, logo_url, portal_token')
       .eq('id', clientId)
       .single();
 
@@ -351,12 +361,18 @@ export async function POST(request: NextRequest) {
       return { base64, dims, format };
     };
 
-    const imageUrls = posts.map(p => p.image_url as string | null);
+    // Videos can't go in a PDF: use a still frame (drawn with a play button) instead
+    const videoPostIds = new Set(posts.filter(p => isVideoMedia(p.image_url)).map(p => p.id as string));
     const [clientLogo, companyLogo, ...postImageBase64s] = await Promise.all([
       fetchLogoData(clientLogoUrl),
       fetchLogoData(companyLogoUrl),
-      ...imageUrls.map(url => url ? fetchImageAsBase64(url) : Promise.resolve(null)),
+      ...posts.map(p => {
+        const url = p.image_url as string | null;
+        if (!url) return Promise.resolve(null);
+        return videoPostIds.has(p.id) ? getVideoFrameDataUrl(url) : fetchImageAsBase64(url);
+      }),
     ]);
+    const appUrl = getRequestAppUrl(request);
 
     // Map post ID -> pre-fetched base64 for O(1) lookup in render loop
     const postImageMap = new Map<string, string | null>();
@@ -521,6 +537,8 @@ export async function POST(request: NextRequest) {
         // imageX starts centred for the default square size; updated once actual dimensions are known
         let imageX = columnCenterX - effectiveMaxImageWidth / 2;
 
+        const isVideo = videoPostIds.has(post.id);
+
         if (post.image_url) {
           try {
             const imageBase64 = postImageMap.get(post.id) ?? null;
@@ -568,6 +586,7 @@ export async function POST(request: NextRequest) {
               doc.text(dateTimeText, columnCenterX, postDateY, { align: 'center' });
 
               doc.addImage(imageBase64, format, imageX, imageY, actualImageWidth, actualImageHeight);
+              if (isVideo) drawPlayButton(doc, imageX, imageY, actualImageWidth, actualImageHeight);
               imageAdded = true;
             }
           } catch (error) {
@@ -597,11 +616,15 @@ export async function POST(request: NextRequest) {
           const postTimeText = post.scheduled_time ? formatTime(post.scheduled_time) : '';
           const dateTimeText = postTimeText ? `${postDateText} ${postTimeText}` : postDateText;
           doc.text(dateTimeText, columnCenterX, postDateY, { align: 'center' });
-          doc.setFillColor(240, 240, 240);
-          doc.rect(imageX, imageY, actualImageWidth, actualImageHeight, 'F');
-          doc.setFontSize(8);
-          doc.setTextColor(150, 150, 150);
-          doc.text('No Image', columnCenterX, imageY + actualImageHeight / 2, { align: 'center' });
+          if (isVideo) {
+            drawVideoPlaceholder(doc, imageX, imageY, actualImageWidth, actualImageHeight);
+          } else {
+            doc.setFillColor(240, 240, 240);
+            doc.rect(imageX, imageY, actualImageWidth, actualImageHeight, 'F');
+            doc.setFontSize(8);
+            doc.setTextColor(150, 150, 150);
+            doc.text('No Image', columnCenterX, imageY + actualImageHeight / 2, { align: 'center' });
+          }
         }
 
         // Post details (below image)
@@ -609,6 +632,11 @@ export async function POST(request: NextRequest) {
         const textX = imageX;
         const textWidth = actualImageWidth; // Text width matches image width exactly
         let textY = imageY + actualImageHeight + 4; // Position text below image
+
+        if (isVideo) {
+          drawVideoPortalLabel(doc, columnCenterX, textY + 1, portalPostUrl(appUrl, client.portal_token, post.id));
+          textY += VIDEO_LABEL_HEIGHT - 2;
+        }
 
         // Platform only (time removed)
         doc.setFontSize(10); // Slightly smaller font for 3-column layout

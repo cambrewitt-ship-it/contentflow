@@ -32,7 +32,7 @@ export interface EmailMediaPreview {
 }
 
 /** Grab one JPEG frame from a (remote) video at `seconds` in. */
-function extractFrame(videoUrl: string, seconds: number): Promise<Buffer | null> {
+function extractFrame(videoUrl: string, seconds: number, width = THUMB_SIZE * 2): Promise<Buffer | null> {
   return new Promise(resolve => {
     if (!ffmpegPath) return resolve(null);
 
@@ -42,7 +42,7 @@ function extractFrame(videoUrl: string, seconds: number): Promise<Buffer | null>
       '-ss', String(seconds),
       '-i', videoUrl,
       '-frames:v', '1',
-      '-vf', `scale=${THUMB_SIZE * 2}:-2`,
+      '-vf', `scale=${width}:-2`,
       '-f', 'image2pipe',
       '-vcodec', 'mjpeg',
       'pipe:1',
@@ -150,5 +150,40 @@ export async function getEmailMediaPreview(
   } catch (err) {
     logger.warn('Email thumbnail generation failed', { message: err instanceof Error ? err.message : String(err) });
     return { imageUrl: isVideo ? null : mediaUrl, isVideo };
+  }
+}
+
+const VIDEO_FRAME_WIDTH = 720; // px — plenty for a ~70mm-wide PDF tile
+
+/**
+ * A still frame from a video, at its own aspect ratio, as a JPEG buffer (for PDF
+ * exports). Cached in the `media` bucket under a path derived from the video URL,
+ * so each video is only run through ffmpeg once. Null when no frame could be read.
+ */
+export async function getVideoFrameJpeg(videoUrl: string): Promise<Buffer | null> {
+  if (!/^https?:\/\//i.test(videoUrl)) return null;
+  const path = `video-frames/${createHash('sha1').update(videoUrl).digest('hex')}.jpg`;
+  const { data: { publicUrl } } = supabase.storage.from(BUCKET).getPublicUrl(path);
+
+  try {
+    const cached = await fetch(publicUrl, { signal: AbortSignal.timeout(FFMPEG_TIMEOUT_MS) });
+    if (cached.ok) return Buffer.from(await cached.arrayBuffer());
+  } catch {
+    // fall through and generate it
+  }
+
+  try {
+    // 1s in skips black fade-ins; very short clips fall back to the first frame
+    const raw =
+      (await extractFrame(videoUrl, 1, VIDEO_FRAME_WIDTH)) ?? (await extractFrame(videoUrl, 0, VIDEO_FRAME_WIDTH));
+    if (!raw) return null;
+    // Re-encode: ffmpeg's raw mjpeg output renders garbled in jsPDF
+    const frame = await sharp(raw).jpeg({ quality: 80 }).toBuffer();
+    const { error } = await supabase.storage.from(BUCKET).upload(path, frame, { contentType: 'image/jpeg', upsert: true });
+    if (error) logger.warn('Failed to store video frame', { message: error.message });
+    return frame;
+  } catch (err) {
+    logger.warn('Video frame extraction failed', { message: err instanceof Error ? err.message : String(err) });
+    return null;
   }
 }

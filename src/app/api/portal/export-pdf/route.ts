@@ -5,6 +5,16 @@ import sizeOf from 'image-size';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { resolvePortalToken } from '@/lib/portalAuth';
+import { getRequestAppUrl } from '@/lib/requestAppUrl';
+import {
+  VIDEO_LABEL_HEIGHT,
+  drawPlayButton,
+  drawVideoPlaceholder,
+  drawVideoPortalLabel,
+  getVideoFrameDataUrl,
+  isVideoMedia,
+  portalPostUrl,
+} from '@/lib/pdfVideo';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -157,6 +167,7 @@ export async function POST(request: NextRequest) {
     const uploadIds = postIds.filter((id: string) => !foundPostIds.has(id));
 
     let uploadRows: Array<{ id: string; caption: string; image_url: string | null; platforms_scheduled: null; scheduled_date: string; scheduled_time: string | null }> = [];
+    const videoUploadIds = new Set<string>();
     if (uploadIds.length > 0) {
       const { data: uploads } = await supabase
         .from('client_uploads')
@@ -164,10 +175,11 @@ export async function POST(request: NextRequest) {
         .in('id', uploadIds)
         .eq('client_id', clientId);
 
+      for (const u of uploads || []) if (u.file_type?.startsWith('video/')) videoUploadIds.add(u.id);
       uploadRows = (uploads || []).map(u => ({
         id: u.id,
         caption: u.notes || 'Portal Upload',
-        image_url: u.file_type?.startsWith('image/') ? u.file_url : null,
+        image_url: u.file_type?.startsWith('image/') || u.file_type?.startsWith('video/') ? u.file_url : null,
         platforms_scheduled: null,
         scheduled_date: u.target_date || u.created_at?.split('T')[0] || '',
         scheduled_time: null,
@@ -199,11 +211,19 @@ export async function POST(request: NextRequest) {
       return { base64, dims, format };
     };
 
-    const imageUrls = posts.map(p => p.image_url as string | null);
+    // Videos can't go in a PDF: use a still frame (drawn with a play button) instead
+    const videoPostIds = new Set(
+      posts.filter(p => videoUploadIds.has(p.id) || isVideoMedia(p.image_url)).map(p => p.id as string)
+    );
     const [clientLogo, ...postImageBase64s] = await Promise.all([
       fetchLogoData(clientLogoUrl),
-      ...imageUrls.map(url => url ? fetchImageAsBase64(url) : Promise.resolve(null)),
+      ...posts.map(p => {
+        const url = p.image_url as string | null;
+        if (!url) return Promise.resolve(null);
+        return videoPostIds.has(p.id) ? getVideoFrameDataUrl(url) : fetchImageAsBase64(url);
+      }),
     ]);
+    const appUrl = getRequestAppUrl(request);
 
     const postImageMap = new Map<string, string | null>();
     posts.forEach((post, i) => postImageMap.set(post.id, postImageBase64s[i] ?? null));
@@ -296,6 +316,8 @@ export async function POST(request: NextRequest) {
       const postTimeText = post.scheduled_time ? formatTime(post.scheduled_time) : '';
       const dateTimeText = postTimeText ? `${postDateText} ${postTimeText}` : postDateText;
 
+      const isVideo = videoPostIds.has(post.id);
+
       if (post.image_url) {
         try {
           const imageBase64 = postImageMap.get(post.id) ?? null;
@@ -322,6 +344,7 @@ export async function POST(request: NextRequest) {
             doc.setTextColor(0, 0, 0);
             doc.text(dateTimeText, columnCenterX, startY, { align: 'center' });
             doc.addImage(imageBase64, format, imageX, imageY, actualImageWidth, actualImageHeight);
+            if (isVideo) drawPlayButton(doc, imageX, imageY, actualImageWidth, actualImageHeight);
             imageAdded = true;
           }
         } catch {
@@ -339,16 +362,25 @@ export async function POST(request: NextRequest) {
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(0, 0, 0);
         doc.text(dateTimeText, columnCenterX, startY, { align: 'center' });
-        doc.setFillColor(240, 240, 240);
-        doc.rect(imageX, imageY, actualImageWidth, actualImageHeight, 'F');
-        doc.setFontSize(8);
-        doc.setTextColor(150, 150, 150);
-        doc.text('No Image', columnCenterX, imageY + actualImageHeight / 2, { align: 'center' });
+        if (isVideo) {
+          drawVideoPlaceholder(doc, imageX, imageY, actualImageWidth, actualImageHeight);
+        } else {
+          doc.setFillColor(240, 240, 240);
+          doc.rect(imageX, imageY, actualImageWidth, actualImageHeight, 'F');
+          doc.setFontSize(8);
+          doc.setTextColor(150, 150, 150);
+          doc.text('No Image', columnCenterX, imageY + actualImageHeight / 2, { align: 'center' });
+        }
       }
 
       const textX = imageX;
       const textWidth = actualImageWidth;
       let textY = imageY + actualImageHeight + 4;
+
+      if (isVideo) {
+        drawVideoPortalLabel(doc, columnCenterX, textY + 1, portalPostUrl(appUrl, token, post.id));
+        textY += VIDEO_LABEL_HEIGHT - 2;
+      }
 
       const platformText = Array.isArray(post.platforms_scheduled) && post.platforms_scheduled.length > 0
         ? post.platforms_scheduled.join(', ')
