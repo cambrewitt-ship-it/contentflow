@@ -21,6 +21,7 @@ import {
   type ThreadComment,
 } from "@/components/comments";
 import logger from "@/lib/logger";
+import { playableVideoSrc } from '@/lib/videoUtils';
 
 export interface ClientUploadDetailItem {
   id: string;
@@ -202,7 +203,7 @@ export function ClientUploadDetailModal({ upload, onClose, getAccessToken, clien
               />
             ) : isVideo ? (
               <video
-                src={upload.file_url}
+                src={playableVideoSrc(upload.file_url)}
                 controls
                 playsInline
                 className="max-w-full max-h-[400px] rounded-lg shadow-sm bg-black"

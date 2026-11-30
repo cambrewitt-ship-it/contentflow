@@ -39,6 +39,7 @@ import {
   type ThreadComment,
 } from "@/components/comments";
 import logger from "@/lib/logger";
+import { playableVideoSrc } from '@/lib/videoUtils';
 
 function weekStartForDateKey(dateKey: string): Date {
   const date = new Date(dateKey + "T12:00:00");
@@ -1130,7 +1131,7 @@ export function PortalItemModal({ item, portalToken, party, onClose, onActioned,
             ) : isVideoFile ? (
               <div className="flex-1 flex flex-col items-center justify-center p-4 gap-3 relative">
                 <video
-                  src={imageUrl ?? undefined}
+                  src={imageUrl ? playableVideoSrc(imageUrl) : undefined}
                   controls
                   playsInline
                   className="w-full rounded-xl max-h-[420px] bg-black"

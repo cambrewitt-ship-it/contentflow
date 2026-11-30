@@ -143,11 +143,12 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ['resend', 'ffmpeg-static'],
 
   // Make sure the ffmpeg binary is deployed with the routes that send comment emails
-  // and the PDF exports (video frames).
+  // the PDF exports (video frames) and the playable-video converter.
   outputFileTracingIncludes: {
     '/api/posts/[postId]/comments': ['./node_modules/ffmpeg-static/ffmpeg'],
     '/api/calendar/export-pdf': ['./node_modules/ffmpeg-static/ffmpeg'],
     '/api/portal/export-pdf': ['./node_modules/ffmpeg-static/ffmpeg'],
+    '/api/media/playable': ['./node_modules/ffmpeg-static/ffmpeg'],
   },
 
   // Allow Next.js Image Optimization to resize/convert images from Vercel Blob Storage

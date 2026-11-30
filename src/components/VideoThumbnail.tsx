@@ -2,6 +2,7 @@
 
 import { useRef, useState, useEffect, useCallback } from 'react';
 import { Play, Film } from 'lucide-react';
+import { playableVideoSrc } from '@/lib/videoUtils';
 
 interface VideoThumbnailProps {
   src: string;
@@ -131,7 +132,7 @@ export function VideoThumbnail({
       {showVideoEl && (
         <video
           ref={videoRef}
-          src={src}
+          src={playableVideoSrc(src)}
           crossOrigin="anonymous"
           muted
           playsInline

@@ -11,12 +11,12 @@ import {
 } from '@/components/social-icons';
 import { PlatformBadges } from '@/components/PlatformBadges';
 import { normalizeTargetPlatforms } from '@/lib/targetPlatforms';
-import { isVideoUrl } from '@/lib/videoUtils';
+import { isVideoUrl, playableVideoSrc } from '@/lib/videoUtils';
 
 // '#t=0.1' makes browsers (notably iOS Safari) paint the first frame as the
 // thumbnail instead of a blank box before the video is played.
 function videoSrc(url: string): string {
-  return url.includes('#') ? url : `${url}#t=0.1`;
+  return playableVideoSrc(url.includes('#') ? url : `${url}#t=0.1`);
 }
 
 const FEED_PLATFORMS = [

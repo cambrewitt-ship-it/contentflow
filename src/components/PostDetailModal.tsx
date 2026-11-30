@@ -19,7 +19,7 @@ import {
   Image as ImageIcon,
 } from "lucide-react";
 import logger from "@/lib/logger";
-import { isVideoUrl } from "@/lib/videoUtils";
+import { isVideoUrl, playableVideoSrc } from "@/lib/videoUtils";
 
 interface PostDetailModalProps {
   post: {
@@ -202,7 +202,7 @@ export function PostDetailModal({
           {post.image_url ? (
             isVideoUrl(post.image_url) ? (
               <video
-                src={post.image_url}
+                src={playableVideoSrc(post.image_url)}
                 controls
                 playsInline
                 className="w-full max-h-72 rounded-lg border border-border bg-muted"

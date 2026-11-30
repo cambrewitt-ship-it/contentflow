@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Loader2, AlertCircle, CheckCircle, XCircle, AlertTriangle, Minus, Eye, EyeOff, ChevronLeft, ChevronRight } from 'lucide-react';
+import { playableVideoSrc } from '@/lib/videoUtils';
 import logger from '@/lib/logger';
 import { PostSocialPreview } from '@/components/PostSocialPreview';
 
@@ -598,7 +599,7 @@ export default function PublicApprovalPage() {
                             if (post.file_type?.startsWith('video/') && post.file_url) {
                               return (
                                 <div className="relative w-full mb-3">
-                                  <video src={`${post.file_url}#t=0.1`} controls preload="metadata" playsInline className="w-full max-h-96 rounded-lg object-contain bg-black" />
+                                  <video src={playableVideoSrc(`${post.file_url}#t=0.1`)} controls preload="metadata" playsInline className="w-full max-h-96 rounded-lg object-contain bg-black" />
                                 </div>
                               );
                             }
@@ -607,7 +608,7 @@ export default function PublicApprovalPage() {
                               return (
                                 <div className="relative w-full mb-3">
                                   {isVideoUrl(activeImageUrl) ? (
-                                    <video key={activeImageUrl} src={`${activeImageUrl}#t=0.1`} controls preload="metadata" playsInline className="w-full max-h-96 rounded-lg bg-black" />
+                                    <video key={activeImageUrl} src={playableVideoSrc(`${activeImageUrl}#t=0.1`)} controls preload="metadata" playsInline className="w-full max-h-96 rounded-lg bg-black" />
                                   ) : (
                                     <LazyApprovalImage src={activeImageUrl} alt="Post" className="w-full h-auto max-h-96 object-contain" />
                                   )}

@@ -11,7 +11,7 @@ import {
   YouTubeIcon,
   ThreadsIcon,
 } from '@/components/social-icons'
-import { isVideoUrl } from '@/lib/videoUtils'
+import { isVideoUrl, playableVideoSrc } from '@/lib/videoUtils'
 import { extractFirstUrl, linkHostname } from '@/lib/linkUtils'
 
 interface SocialPreviewCardProps {
@@ -187,7 +187,7 @@ export function SocialPreviewCard({
       {activeImageUrl ? (
         <div className="relative flex items-center justify-center bg-gray-50" style={{ maxHeight: '360px' }}>
           {isActiveVideo ? (
-            <video src={activeImageUrl} controls playsInline className="w-full object-contain" style={{ maxHeight: '360px' }} />
+            <video src={playableVideoSrc(activeImageUrl)} controls playsInline className="w-full object-contain" style={{ maxHeight: '360px' }} />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={activeImageUrl} alt="Post" className="w-full object-contain" style={{ maxHeight: '360px' }} />
@@ -296,7 +296,7 @@ export function SocialPreviewCard({
       {activeImageUrl ? (
         <div className="relative bg-black w-full">
           {isActiveVideo ? (
-            <video src={activeImageUrl} controls playsInline className="w-full h-auto block" />
+            <video src={playableVideoSrc(activeImageUrl)} controls playsInline className="w-full h-auto block" />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={activeImageUrl} alt="Post" className="w-full h-auto block" />
@@ -366,7 +366,7 @@ export function SocialPreviewCard({
           {activeImageUrl ? (
             <div className="mt-2 rounded-2xl overflow-hidden border border-gray-200 relative">
               {isActiveVideo ? (
-                <video src={activeImageUrl} controls playsInline className="w-full max-h-52 object-cover" />
+                <video src={playableVideoSrc(activeImageUrl)} controls playsInline className="w-full max-h-52 object-cover" />
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={activeImageUrl} alt="Post" className="w-full max-h-52 object-cover" />
@@ -501,7 +501,7 @@ export function SocialPreviewCard({
       {activeImageUrl ? (
         <div className="relative bg-black w-full">
           {isActiveVideo ? (
-            <video src={activeImageUrl} controls playsInline className="w-full h-auto block" />
+            <video src={playableVideoSrc(activeImageUrl)} controls playsInline className="w-full h-auto block" />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={activeImageUrl} alt="Post" className="w-full h-auto block" />
@@ -568,7 +568,7 @@ export function SocialPreviewCard({
       {/* Media */}
       {activeImageUrl ? (
         isActiveVideo ? (
-          <video src={activeImageUrl} controls playsInline className="absolute inset-0 w-full h-full object-cover" />
+          <video src={playableVideoSrc(activeImageUrl)} controls playsInline className="absolute inset-0 w-full h-full object-cover" />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={activeImageUrl} alt="Post" className="absolute inset-0 w-full h-full object-cover" />
