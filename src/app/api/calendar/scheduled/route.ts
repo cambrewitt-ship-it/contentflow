@@ -5,6 +5,7 @@ import { createSupabaseWithToken, createSupabaseAdmin } from '@/lib/supabaseServ
 import { uuidSchema } from '@/lib/validators';
 import { markOnboardingStep } from '@/lib/onboardingHelpers';
 import { TARGET_PLATFORM_IDS, normalizeTargetPlatforms } from '@/lib/targetPlatforms';
+import { POST_FORMATS, normalizePostFormat, isMissingPostFormatColumn, POST_FORMAT_SETUP_ERROR } from '@/lib/postFormat';
 import { syncLateSchedule, zernioPostState } from '@/lib/lateReschedule';
 
 const booleanStringSchema = z
@@ -41,6 +42,7 @@ const scheduledPostSchema = z.object({
     media_urls: z.array(z.string().url()).max(20).nullable().optional(),
     target_platforms: z.array(z.enum(TARGET_PLATFORM_IDS)).max(TARGET_PLATFORM_IDS.length).optional(),
     post_notes: z.string().max(5000).nullable().optional(),
+    post_format: z.enum(POST_FORMATS).optional(),
     scheduled_date: z.string().min(1, 'scheduled_date is required'),
     scheduled_time: z.string().min(1, 'scheduled_time is required'),
   }),
@@ -52,6 +54,7 @@ const patchSchema = z.object({
   updates: z
     .object({
       target_platforms: z.array(z.enum(TARGET_PLATFORM_IDS)).max(TARGET_PLATFORM_IDS.length).optional(),
+      post_format: z.enum(POST_FORMATS).optional(),
     })
     .passthrough(),
 });
@@ -179,22 +182,28 @@ export async function GET(request: Request) {
     const selectFields = shouldIncludeImageData ? `${baseFields}, image_url, media_urls` : baseFields;
 
     // Build query based on filter type
-    let query = adminSupabase
-      .from('calendar_scheduled_posts')
-      .select(selectFields)
-      .eq('client_id', clientId);
+    const runQuery = (fields: string) => {
+      let query = adminSupabase
+        .from('calendar_scheduled_posts')
+        .select(fields)
+        .eq('client_id', clientId);
 
-    // Apply project filter
-    if (shouldFilterUntagged) {
-      query = query.is('project_id', null);
-    } else if (projectId) {
-      query = query.eq('project_id', projectId);
+      // Apply project filter
+      if (shouldFilterUntagged) {
+        query = query.is('project_id', null);
+      } else if (projectId) {
+        query = query.eq('project_id', projectId);
+      }
+      // If neither filterUntagged nor projectId, return all posts for client
+
+      return query.order('scheduled_date', { ascending: true }).limit(limit);
+    };
+
+    // post_format (Story vs feed post) needs migration 041; without it every post is a feed post
+    let { data, error } = await runQuery(`${selectFields}, post_format`);
+    if (isMissingPostFormatColumn(error)) {
+      ({ data, error } = await runQuery(selectFields));
     }
-    // If neither filterUntagged nor projectId, return all posts for client
-
-    const { data, error } = await query
-      .order('scheduled_date', { ascending: true })
-      .limit(limit);
 
     const queryDuration = Date.now() - startTime;
 
@@ -381,6 +390,7 @@ export async function POST(request: Request) {
     const mediaUrls =
       scheduledPost.media_urls && scheduledPost.media_urls.length > 1 ? scheduledPost.media_urls : null;
     const targetPlatforms = normalizeTargetPlatforms(scheduledPost.target_platforms);
+    const postFormat = normalizePostFormat(scheduledPost.post_format);
 
     const { error: scheduleError } = await adminSupabase
       .from('calendar_scheduled_posts')
@@ -395,8 +405,12 @@ export async function POST(request: Request) {
         post_notes: scheduledPost.post_notes ?? null,
         scheduled_date: scheduledPost.scheduled_date,
         scheduled_time: scheduledPost.scheduled_time,
+        ...(postFormat === 'story' && { post_format: postFormat }),
         created_at: now,
       });
+    if (isMissingPostFormatColumn(scheduleError)) {
+      return NextResponse.json({ error: POST_FORMAT_SETUP_ERROR }, { status: 503 });
+    }
     
     // Build the response object without needing to fetch from DB
     const scheduled = {
@@ -410,6 +424,7 @@ export async function POST(request: Request) {
       post_notes: scheduledPost.post_notes ?? null,
       scheduled_date: scheduledPost.scheduled_date,
       scheduled_time: scheduledPost.scheduled_time,
+      post_format: postFormat,
       created_at: now,
     };
     
@@ -537,6 +552,9 @@ export async function PATCH(request: Request) {
       .update(updateData)
       .eq('id', postId);
     
+    if (updates.post_format !== undefined && isMissingPostFormatColumn(error)) {
+      return NextResponse.json({ error: POST_FORMAT_SETUP_ERROR }, { status: 503 });
+    }
     if (error) throw error;
     
     return NextResponse.json({ success: true });

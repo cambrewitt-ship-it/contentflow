@@ -7,6 +7,7 @@ import { normalizeTimeOfDay, syncLateSchedule } from '@/lib/lateReschedule';
 import { getPortalMember } from '@/lib/portalMembers';
 import { getRequestAppUrl } from '@/lib/requestAppUrl';
 import { notifyApprovalWatchersAfterResponse } from '@/lib/approvalWatchers';
+import { isStory } from '@/lib/postFormat';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -171,11 +172,25 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // Stories (post_format, migration 041) — read on their own so the calendar still
+    // loads before that migration is run
+    const storyIds = new Set<string>();
+    if (postIds.length > 0) {
+      const { data: formats, error: formatError } = await supabase
+        .from('calendar_scheduled_posts')
+        .select('id, post_format')
+        .in('id', postIds);
+      if (!formatError) {
+        for (const row of formats ?? []) if (isStory(row)) storyIds.add(row.id as string);
+      }
+    }
+
     const postsByDate = posts.reduce((acc: Record<string, any[]>, post: any) => {
       const date = post.scheduled_date;
       if (!acc[date]) acc[date] = [];
       acc[date].push({
         ...post,
+        post_format: storyIds.has(post.id) ? 'story' : 'post',
         approval_steps: stepsByPostId[post.id] ?? [],
         tags: tagsByPostId[post.id] ?? [],
         one_time_approval: approvalByPostId[post.id] ?? null,

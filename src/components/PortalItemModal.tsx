@@ -26,6 +26,8 @@ import { PortalTagDropdown } from "@/components/PortalTagDropdown";
 import { WeekDayChooser } from "@/components/WeekDayChooser";
 import { PostTimeChip } from "@/components/PostTimeChip";
 import { PlatformBadges } from "@/components/PlatformBadges";
+import { StoryBadge, StoryPreview } from "@/components/StoryFormat";
+import { isStory } from "@/lib/postFormat";
 import { PublishStatusBadge } from "@/components/PublishStatusBadge";
 import { ApprovalStatusEditor, type EditableApprovalStatus } from "@/components/ApprovalStatusEditor";
 import { normalizeTargetPlatforms } from "@/lib/targetPlatforms";
@@ -65,6 +67,8 @@ export interface ModalPost {
   late_status?: string | null;
   target_platforms?: string[] | null;
   tags?: Array<{ id: string; name: string; color: string }>;
+  /** 'story' = posts as an Instagram/Facebook Story */
+  post_format?: string | null;
   one_time_approval?: {
     approval_status: string;
     client_comments: string | null;
@@ -235,6 +239,7 @@ function PipelineSteps({
 
 export function PortalItemModal({ item, portalToken, party, onClose, onActioned, onTagsChange, onNotesChange, onCaptionChange, onDeleteUpload, onApprovalStatusChange, brandName, brandLogoUrl }: Props) {
   const isPost = item.type === "post";
+  const isStoryPost = isPost && isStory(item.data as ModalPost);
   const isUpload = item.type === "upload";
 
   const dateStr = isPost
@@ -945,9 +950,10 @@ export function PortalItemModal({ item, portalToken, party, onClose, onActioned,
           <div className="flex flex-col gap-2 min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0 h-5">
               <span className="text-xs font-semibold uppercase tracking-wide text-gray-400">
-                {isPost ? "Calendar Post" : "Queue Item"}
+                {isStoryPost ? "Calendar Story" : isPost ? "Calendar Post" : "Queue Item"}
               </span>
               {isPost && <PlatformBadges platforms={(item.data as ModalPost).target_platforms} size={20} />}
+              {isStoryPost && <StoryBadge />}
               {isEditingDate && !hasAssignedDate ? (
                 <div className="flex items-center gap-1">
                   <input
@@ -1078,7 +1084,16 @@ export function PortalItemModal({ item, portalToken, party, onClose, onActioned,
           <div className="lg:w-[45%] flex-shrink-0 bg-gray-50 flex flex-col lg:border-r border-b lg:border-b-0 border-gray-100 overflow-y-auto">
 
             {/* Show social preview for posts AND image uploads; fallback for video/file */}
-            {(isPost || isImageFile) ? (
+            {isStoryPost ? (
+              <div className="px-3 pt-4 pb-4">
+                <StoryPreview
+                  mediaUrls={[(item.data as ModalPost).media_urls?.[0], (item.data as ModalPost).image_url]}
+                  accountName={brandName}
+                  accountAvatarUrl={brandLogoUrl}
+                  targetPlatforms={(item.data as ModalPost).target_platforms}
+                />
+              </div>
+            ) : (isPost || isImageFile) ? (
               <>
                 {/* Platform switcher */}
                 <div className="flex items-center gap-1 px-4 pt-4 pb-2 flex-shrink-0">
@@ -1221,7 +1236,7 @@ export function PortalItemModal({ item, portalToken, party, onClose, onActioned,
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">
-                      Caption
+                      {isStoryPost ? "Caption (not shown on Stories)" : "Caption"}
                     </p>
                     {captionSaved && (
                       <span className="text-xs text-green-600 font-medium flex items-center gap-1">

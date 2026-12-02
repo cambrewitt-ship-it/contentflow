@@ -6,6 +6,7 @@ import { markOnboardingStep } from '@/lib/onboardingHelpers';
 import { toLateMediaItem, LateUploadError, isVideoMediaUrl } from '@/lib/lateMedia';
 import { zonedLocalToUtcMs } from '@/lib/lateReschedule';
 import { withFacebookCaptions } from '@/lib/captionLibraryServer';
+import { isMissingPostFormatColumn, normalizePostFormat, platformSupportsStories } from '@/lib/postFormat';
 
 // Carousel posts re-host each extra photo on LATE before scheduling
 export const maxDuration = 300;
@@ -69,8 +70,18 @@ export async function POST(request: NextRequest) {
     if (auth.error) return auth.error;
     const { supabase, user } = auth;
 
-    // Validate caption content - reject empty captions
-    if (!caption || caption.trim() === '') {
+    // Validate caption content - reject empty captions (Stories show no caption, so they don't need one)
+    const { data: formatRow, error: formatError } = await supabase
+      .from('calendar_scheduled_posts')
+      .select('post_format')
+      .eq('id', postId)
+      .maybeSingle();
+    if (formatError && !isMissingPostFormatColumn(formatError)) {
+      logger.error('Error reading post format:', formatError);
+    }
+    const isStoryPost = normalizePostFormat((formatRow as { post_format?: string } | null)?.post_format) === 'story';
+
+    if (!isStoryPost && (!caption || caption.trim() === '')) {
       logger.error('Empty caption rejected:', {
         caption,
         captionType: typeof caption,
@@ -122,6 +133,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (isStoryPost) {
+      const unsupported = selectedAccounts.filter(
+        (account: { platform: string }) => !platformSupportsStories(account.platform)
+      );
+      if (unsupported.length > 0) {
+        return NextResponse.json(
+          {
+            error: `Stories can only be posted to Instagram and Facebook — not ${unsupported
+              .map((a: { platform: string }) => a.platform)
+              .join(', ')}. Switch this post back to a feed post to schedule it there.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (!lateMediaUrl) {
+        return NextResponse.json({ error: 'A Story needs a photo or video.' }, { status: 400 });
+      }
+    }
+
     if (!lateMediaUrl) {
       const mediaRequired = selectedAccounts.filter((account: { platform: string }) =>
         MEDIA_REQUIRED_PLATFORMS.has(String(account.platform).toLowerCase())
@@ -159,11 +189,14 @@ export async function POST(request: NextRequest) {
     const [datePart, timePart] = scheduledDateTime.split('T');
     const localDateTime = `${datePart}T${timePart}`; // Use user's local time directly
 
-    // Ensure we have valid content for LATE API
-    const finalContent = caption.trim() || 'Posted via Content Manager';
+    // Ensure we have valid content for LATE API. A Story shows no caption, so it's
+    // only sent along (Zernio keeps it with the post) when there is one.
+    const finalContent = String(caption ?? '').trim() || (isStoryPost ? '' : 'Posted via Content Manager');
 
-    // media_urls[0] is the cover, which the client already uploaded as lateMediaUrl
-    const extraMediaUrls: string[] = Array.isArray(scheduledPost.media_urls) ? scheduledPost.media_urls.slice(1) : [];
+    // media_urls[0] is the cover, which the client already uploaded as lateMediaUrl.
+    // A Story publishes one photo or video, so it never sends the rest.
+    const extraMediaUrls: string[] =
+      !isStoryPost && Array.isArray(scheduledPost.media_urls) ? scheduledPost.media_urls.slice(1) : [];
     let extraMediaItems: Array<{ type: 'image' | 'video'; url: string }>;
     try {
       extraMediaItems = await Promise.all(extraMediaUrls.map((url) => toLateMediaItem(url)));
@@ -201,14 +234,17 @@ export async function POST(request: NextRequest) {
       .eq('id', postId)
       .maybeSingle();
     const firstComment = typeof firstCommentRow?.first_comment === 'string' ? firstCommentRow.first_comment.trim() : '';
-    const platformsWithCaptions = firstComment
+    // Stories: Zernio's contentType 'story' (Instagram / Facebook Pages); they take no first comment
+    const platformsWithCaptions = isStoryPost
+      ? platformsWithFbCaptions.map((p) => ({ ...p, platformSpecificData: { contentType: 'story' } }))
+      : firstComment
       ? platformsWithFbCaptions.map((p) =>
           String(p.platform).toLowerCase() === 'facebook' ? { ...p, platformSpecificData: { firstComment } } : p
         )
       : platformsWithFbCaptions;
 
     const requestBody = {
-      content: finalContent,
+      ...(finalContent ? { content: finalContent } : {}),
       platforms: platformsWithCaptions,
       ...scheduleTiming,
       ...(lateMediaUrl

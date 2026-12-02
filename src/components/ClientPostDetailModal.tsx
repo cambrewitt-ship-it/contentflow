@@ -44,6 +44,8 @@ import { PostResults } from "@/components/analytics/PostResults";
 import { PostComments } from "@/components/social-comments/PostComments";
 import { FirstCommentField } from "@/components/social-comments/FirstCommentField";
 import { accountFullName, platformName } from "@/lib/socialAccounts";
+import { normalizePostFormat, platformSupportsStories, type PostFormat } from "@/lib/postFormat";
+import { PostFormatToggle, StoryBadge, StoryPreview, StoryRulesNote } from "@/components/StoryFormat";
 
 interface ApprovalStep {
   id: string;
@@ -69,6 +71,8 @@ export interface ClientPostDetailItem {
   late_post_id?: string | null;
   target_platforms?: string[] | null;
   tags?: Array<{ id: string; name: string; color: string }>;
+  /** 'story' publishes it as an Instagram/Facebook Story instead of a feed post */
+  post_format?: string | null;
 }
 
 interface Props {
@@ -98,6 +102,8 @@ interface Props {
   onTagsChange?: (postId: string, tags: PostTag[]) => void;
   /** Save the post's photos after one was changed in the image editor. */
   onSaveMedia?: (mediaUrls: string[]) => Promise<boolean>;
+  /** Switch the post between a feed post and a Story. */
+  onChangePostFormat?: (format: PostFormat) => Promise<boolean>;
 }
 
 function weekStartForDateKey(dateKey: string): Date {
@@ -203,7 +209,7 @@ function isPastPost(post: ClientPostDetailItem): boolean {
   return !Number.isNaN(at) && at <= Date.now();
 }
 
-export function ClientPostDetailModal({ post, onClose, getAccessToken, accountName, accountAvatarUrl, onSaveCaption, isSavingCaption, onResubmit, isResubmitting, onChangeDate, isChangingDate, onChangeTime, onChangeTargetPlatforms, onChangeApprovalStatus, scheduleAccounts = [], onSchedule, schedulingPlatform, clientId, onTagsChange, onSaveMedia }: Props) {
+export function ClientPostDetailModal({ post, onClose, getAccessToken, accountName, accountAvatarUrl, onSaveCaption, isSavingCaption, onResubmit, isResubmitting, onChangeDate, isChangingDate, onChangeTime, onChangeTargetPlatforms, onChangeApprovalStatus, scheduleAccounts = [], onSchedule, schedulingPlatform, clientId, onTagsChange, onSaveMedia, onChangePostFormat }: Props) {
   const [tagAnchor, setTagAnchor] = useState<HTMLButtonElement | null>(null);
   const canEditTags = !!clientId && !!onTagsChange;
   const [targetPlatforms, setTargetPlatforms] = useState<TargetPlatform[]>(() =>
@@ -222,6 +228,8 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
   // ours wouldn't change theirs, so editing waits until it's unscheduled.
   const sentToZernio = post.late_status === "scheduled" || post.late_status === "published";
   const canEditImages = !!onSaveMedia && !sentToZernio;
+  const postFormat = normalizePostFormat(post.post_format);
+  const isStoryPost = postFormat === "story";
 
   // Swap a photo for a new upload (index === postMedia.length adds one to a post with none)
   const replaceInputRef = useRef<HTMLInputElement>(null);
@@ -499,8 +507,9 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
           <div className="flex flex-col gap-2 min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0 h-5">
               <span className="text-xs font-semibold uppercase tracking-wide text-gray-400">
-                Calendar Post
+                {isStoryPost ? "Calendar Story" : "Calendar Post"}
               </span>
+              {isStoryPost && <StoryBadge />}
               <PlatformBadges platforms={targetPlatforms} size={20} />
               {post.scheduled_date && (
                 <button
@@ -554,6 +563,16 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
 
           {/* LEFT — social preview */}
           <div className="lg:w-[45%] flex-shrink-0 bg-gray-50 flex flex-col lg:border-r border-b lg:border-b-0 border-gray-100 overflow-y-auto">
+            {isStoryPost ? (
+              <div className="px-3 pt-4 pb-2">
+                <StoryPreview
+                  mediaUrls={postMedia}
+                  accountName={accountName}
+                  accountAvatarUrl={accountAvatarUrl}
+                  targetPlatforms={targetPlatforms}
+                />
+              </div>
+            ) : (
             <div className="flex items-center gap-1 px-4 pt-4 pb-2 flex-shrink-0">
               {PREVIEW_PLATFORMS.map((p) => (
                 <button
@@ -570,7 +589,9 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
                 </button>
               ))}
             </div>
+            )}
             <div className="flex-1 px-3 pb-4">
+              {!isStoryPost && (
               <SocialPreviewCard
                 platform={selectedPlatform}
                 accountName={accountName || "Your Account"}
@@ -581,6 +602,7 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
                 scheduledDate={post.scheduled_date ?? undefined}
                 scheduledTime={post.scheduled_time ?? undefined}
               />
+              )}
 
               {onSaveMedia && (
                 <div className="mt-3">
@@ -694,6 +716,20 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
               {/* Scheduled/posted-to platforms + when */}
               <PublishStatusBadge post={post} variant="panel" />
 
+              {/* Feed post or Story */}
+              <div>
+                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1.5">
+                  Post as
+                </p>
+                <PostFormatToggle
+                  value={postFormat}
+                  onChange={onChangePostFormat}
+                  disabled={sentToZernio}
+                  disabledReason={sentToZernio ? "Already sent for publishing — unschedule it to change this" : undefined}
+                />
+                {isStoryPost && <StoryRulesNote mediaCount={postMedia.length} targetPlatforms={targetPlatforms} />}
+              </div>
+
               {/* Schedule this post to a connected account */}
               {onSchedule && (
                 <div>
@@ -704,6 +740,10 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
                     <p className="text-xs text-gray-500">
                       Connect a social account in Social Accounts to schedule posts.
                     </p>
+                  ) : isStoryPost && !scheduleAccounts.some((a) => platformSupportsStories(a.platform)) ? (
+                    <p className="text-xs text-gray-500">
+                      Connect an Instagram or Facebook account in Social Accounts to schedule Stories.
+                    </p>
                   ) : (
                     <div className="flex flex-wrap gap-2">
                       {scheduleAccounts.map((account) => {
@@ -711,18 +751,26 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
                         const isScheduling = schedulingPlatform === account._id;
                         const accountLabel = accountFullName(account) ?? platformName(account.platform);
                         const alreadyScheduled = (post.platforms_scheduled ?? []).includes(account.platform);
+                        // Stories: Instagram/Facebook only, need a photo or video, no caption needed
+                        const blockedReason = alreadyScheduled
+                          ? `Already scheduled to ${account.platform}`
+                          : isStoryPost && !platformSupportsStories(account.platform)
+                          ? `Stories can't be posted to ${platformName(account.platform)}`
+                          : isStoryPost && postMedia.length === 0
+                          ? "Add a photo or video before scheduling this Story"
+                          : !isStoryPost && !editedCaption.trim()
+                          ? "Add a caption before scheduling"
+                          : null;
+                        if (isStoryPost && !platformSupportsStories(account.platform) && !alreadyScheduled) return null;
                         return (
                           <button
                             key={account._id}
                             type="button"
                             onClick={() => onSchedule(account)}
-                            disabled={!!schedulingPlatform || !editedCaption.trim() || alreadyScheduled}
+                            disabled={!!schedulingPlatform || !!blockedReason}
                             title={
-                              alreadyScheduled
-                                ? `Already scheduled to ${account.platform}`
-                                : !editedCaption.trim()
-                                ? "Add a caption before scheduling"
-                                : `Schedule to ${platformName(account.platform)} — ${accountLabel}`
+                              blockedReason ??
+                              `Schedule ${isStoryPost ? "Story " : ""}to ${platformName(account.platform)} — ${accountLabel}`
                             }
                             className="inline-flex max-w-full items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 bg-white text-gray-700 hover:border-blue-300 hover:bg-blue-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                           >
@@ -731,7 +779,7 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
                             ) : (
                               <PlatformBadges platforms={[account.platform]} size={14} />
                             )}
-                            <span className="truncate">{alreadyScheduled ? "Scheduled" : "Schedule"} to {accountLabel}</span>
+                            <span className="truncate">{alreadyScheduled ? "Scheduled" : isStoryPost ? "Schedule Story" : "Schedule"} to {accountLabel}</span>
                           </button>
                         );
                       })}
@@ -805,13 +853,13 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
               )}
 
               {/* First comment (e.g. the link for "link in comments" posts) */}
-              {clientId && <FirstCommentField clientId={clientId} postId={post.id} />}
+              {clientId && !isStoryPost && <FirstCommentField clientId={clientId} postId={post.id} />}
 
               {/* Caption */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">
-                    Caption
+                    {isStoryPost ? "Caption (not shown on Stories)" : "Caption"}
                   </p>
                   {captionSaved && (
                     <span className="text-xs text-green-600 font-medium flex items-center gap-1">

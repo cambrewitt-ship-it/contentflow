@@ -41,6 +41,7 @@ type AnyPost = {
   image_url?: string | null;
   media_urls?: string[] | null;
   target_platforms?: string[] | null;
+  post_format?: string | null;
   scheduled_time?: string | null;
   scheduled_date?: string;
 };
@@ -79,6 +80,7 @@ export function buildFeedPreviewItems(
     for (const post of posts ?? []) {
       const targets = normalizeTargetPlatforms(post.target_platforms);
       if (targets.length > 0 && !targets.includes('instagram')) continue;
+      if (post.post_format === 'story') continue; // Stories don't appear in the grid
       const urls = (post.media_urls?.length ?? 0) > 1 ? post.media_urls! : post.image_url ? [post.image_url] : [];
       items.push({
         id: post.id,

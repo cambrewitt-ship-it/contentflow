@@ -48,6 +48,22 @@ the whole codebase (and Vercel env vars).
   `POST /api/late/disconnect-account` → Zernio `DELETE /v1/accounts/{id}` (only accounts on the client's own
   profile; Zernio keeps it 1h, reconnecting in that window restores it with its scheduled posts).
 
+## Stories in the calendar
+
+- A calendar post is a feed post or a **Story**: `calendar_scheduled_posts.post_format` (`'post'` | `'story'`,
+  migrations/041-story-posts.sql, run by hand in Supabase; until then every post is a feed post — reads fall back,
+  saving a Story returns `POST_FORMAT_SETUP_ERROR`). Helpers in `src/lib/postFormat.ts`, UI in
+  `src/components/StoryFormat.tsx` (`PostFormatToggle`, `StoryBadge`, `StoryPreview`, `StoryRulesNote`).
+- Set with the "Post as" toggle in the calendar post modal (`ClientPostDetailModal`, via `PATCH /api/calendar/scheduled`
+  `{ post_format }`) and in Create Post. Locked once the post has been sent to Zernio. Cards show a "Story" badge.
+- `/api/late/schedule-post` reads `post_format` itself: a Story goes to Zernio with
+  `platformSpecificData: { contentType: 'story' }` on each platform, only the first photo/video, no first comment,
+  no caption required. Instagram and Facebook only (`STORY_PLATFORMS`); other platforms and Stories without media are
+  rejected (also checked client-side in the calendar). Any new code that publishes calendar posts should do the same.
+- Stories show no caption, so the Feed Checker skips them (caption review and first comments) and the Instagram grid
+  preview leaves them out. The portal (`/api/portal/calendar`, `PortalItemModal`) and approval links
+  (`/api/approval-sessions/posts-by-token`, `/approval/[token]`) show them with the Story preview for approval.
+
 ## Design Studio (image editor) and Brand Kits
 
 - The in-app image editor is called **Design Studio** in the UI (never "Canva" —

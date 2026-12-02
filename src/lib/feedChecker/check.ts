@@ -5,6 +5,7 @@ import logger from '@/lib/logger'
 import { completionParams } from '@/lib/openaiParams'
 import { AI_MODEL } from '@/lib/aiModel'
 import { normalizeTimeOfDay, zonedLocalToUtcMs } from '@/lib/lateReschedule'
+import { isStory } from '@/lib/postFormat'
 import { createNotification } from '@/lib/notifications'
 import { brandBrief, getFeedAgentSettings } from '@/lib/comments/store'
 import { refreshComments } from '@/lib/comments/sync'
@@ -238,6 +239,14 @@ export async function checkPublishedPosts(admin: SupabaseClient, clientId: strin
 
 // ── Upcoming calendar posts ─────────────────────────────────────────────────
 
+/** Ids of the given calendar posts that are Stories (no caption shown, no first comment). */
+async function storyPostIds(admin: SupabaseClient, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set()
+  const { data, error } = await admin.from('calendar_scheduled_posts').select('id, post_format').in('id', ids)
+  if (error) return new Set() // migration 041 not run: no Stories
+  return new Set((data ?? []).filter((r) => isStory(r)).map((r) => r.id as string))
+}
+
 export async function checkScheduledPosts(admin: SupabaseClient, clientId: string, brief: string): Promise<{ checked: number; issues: number }> {
   const today = new Date().toISOString().slice(0, 10)
   const in7 = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
@@ -248,7 +257,9 @@ export async function checkScheduledPosts(admin: SupabaseClient, clientId: strin
     .gte('scheduled_date', today)
     .lte('scheduled_date', in7)
     .limit(40)
-  const posts = (data ?? []).filter((p) => String(p.caption ?? '').trim())
+  // Stories show no caption, so there's nothing to proofread or link to
+  const stories = await storyPostIds(admin, (data ?? []).map((p) => p.id as string))
+  const posts = (data ?? []).filter((p) => String(p.caption ?? '').trim() && !stories.has(p.id as string))
   const existing = await existingChecks(admin, clientId, 'scheduled')
   const toCheck = posts.filter((p) => {
     const prev = existing.get(`calendar:${p.id}`)
@@ -318,7 +329,9 @@ export async function postPendingFirstComments(admin: SupabaseClient, clientId: 
   if (error || !data?.length) return 0
   const { data: client } = await admin.from('clients').select('timezone').eq('id', clientId).maybeSingle()
   const tz = (client?.timezone as string) || 'Pacific/Auckland'
+  const stories = await storyPostIds(admin, data.map((p) => p.id as string))
   const due = data.filter((p) => {
+    if (stories.has(p.id as string)) return false // Stories can't take comments from the API
     const time = normalizeTimeOfDay(String(p.scheduled_time ?? '')) ?? '12:00:00'
     const at = zonedLocalToUtcMs(`${p.scheduled_date}T${time}`, tz)
     // 15 minutes after going live, so Zernio's own Facebook first comment is already there

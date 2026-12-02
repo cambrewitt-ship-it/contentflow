@@ -9,6 +9,7 @@ import { Loader2, AlertCircle, CheckCircle, XCircle, AlertTriangle, Minus, Eye, 
 import { playableVideoSrc } from '@/lib/videoUtils';
 import logger from '@/lib/logger';
 import { PostSocialPreview } from '@/components/PostSocialPreview';
+import { StoryBadge, StoryPreview } from '@/components/StoryFormat';
 
 interface WeekData {
   weekStart: Date;
@@ -578,6 +579,20 @@ export default function PublicApprovalPage() {
                             const activeImageUrl = mediaUrls
                               ? mediaUrls[carouselIdx]
                               : post.image_url;
+
+                            if (post.post_format === 'story') {
+                              return (
+                                <div className="mb-3 space-y-2">
+                                  <StoryBadge />
+                                  <StoryPreview
+                                    mediaUrls={[post.media_urls?.[0], post.image_url]}
+                                    accountName={session?.client_name || ''}
+                                    accountAvatarUrl={session?.client_logo_url || null}
+                                    targetPlatforms={post.target_platforms}
+                                  />
+                                </div>
+                              );
+                            }
 
                             if (socialPreviewEnabled.has(postKey)) {
                               return (

@@ -26,6 +26,7 @@ import { dragHasExternalMedia, extractDroppedMediaFiles } from '@/lib/droppedMed
 import { QuickScheduleDayTimePicker } from '@/components/QuickScheduleDayTimePicker';
 import { VideoThumbnail } from '@/components/VideoThumbnail';
 import { isVideoUrl } from '@/lib/videoUtils';
+import { POST_FORMAT_SETUP_ERROR, isStory, platformSupportsStories, type PostFormat } from '@/lib/postFormat';
 import { InstagramFeedPreview, buildFeedPreviewItems } from '@/components/InstagramFeedPreview';
 
 // Platforms that reject posts without a photo or video (text-only posts can't go there)
@@ -111,6 +112,8 @@ interface Post {
   image_url: string;
   media_urls?: string[] | null;
   target_platforms?: string[] | null;
+  /** 'story' = posts as an Instagram/Facebook Story (migration 041) */
+  post_format?: string | null;
   scheduled_time: string | null;
   scheduled_date?: string;
   late_post_id?: string;
@@ -1166,6 +1169,38 @@ export default function CalendarPage() {
     }
   };
 
+  // Feed post <-> Story (calendar_scheduled_posts.post_format)
+  const handleUpdatePostFormat = async (postId: string, format: PostFormat): Promise<boolean> => {
+    try {
+      const accessToken = requireAccessToken();
+      const response = await fetch('/api/calendar/scheduled', {
+        method: 'PATCH',
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ postId, updates: { post_format: format } })
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        if (body?.error === POST_FORMAT_SETUP_ERROR) alert(POST_FORMAT_SETUP_ERROR);
+        throw new Error(`Failed to update post format (${response.status})`);
+      }
+
+      setScheduledPosts(prevScheduled => {
+        const updated = { ...prevScheduled };
+        Object.keys(updated).forEach(date => {
+          updated[date] = updated[date].map(p => (p.id === postId ? { ...p, post_format: format } : p));
+        });
+        return updated;
+      });
+      return true;
+    } catch (error) {
+      console.error('Error updating post format:', error);
+      return false;
+    }
+  };
+
   const handleUpdateCaption = async (post: Post, newCaption: string): Promise<boolean> => {
     if (newCaption === post.caption) return true;
 
@@ -2085,7 +2120,22 @@ export default function CalendarPage() {
       }))
     });
     
+    // Stories: Instagram/Facebook only, and they show no caption
+    const storiesToOtherPlatforms = postsToSchedule.filter(post => isStory(post) && !platformSupportsStories(account.platform));
+    if (storiesToOtherPlatforms.length > 0) {
+      alert(
+        `Stories can only be posted to Instagram and Facebook. ${storiesToOtherPlatforms.length === 1 ? 'One selected post is a Story' : `${storiesToOtherPlatforms.length} selected posts are Stories`} — deselect ${storiesToOtherPlatforms.length === 1 ? 'it' : 'them'} or switch ${storiesToOtherPlatforms.length === 1 ? 'it' : 'them'} to a feed post to schedule to ${platformName(account.platform)}.`
+      );
+      return;
+    }
+    const storiesWithoutMedia = postsToSchedule.filter(post => isStory(post) && !post.image_url);
+    if (storiesWithoutMedia.length > 0) {
+      alert(`Cannot schedule: ${storiesWithoutMedia.length} Stor${storiesWithoutMedia.length === 1 ? 'y has' : 'ies have'} no photo or video.`);
+      return;
+    }
+
     const postsWithoutCaptions = postsToSchedule.filter(post => {
+      if (isStory(post)) return false;
       const currentCaption = editingCaptions[post.id] || post.caption || '';
       return currentCaption.trim().length === 0;
     });
@@ -2099,7 +2149,7 @@ export default function CalendarPage() {
     const target = `${platformName(account.platform)}${accountFullName(account) ? ` (${accountFullName(account)})` : ''}`;
     const confirmed = confirm(
       idsToSchedule.size === 1
-        ? `Schedule this post to ${target}?`
+        ? `Schedule this ${isStory(postsToSchedule[0]) ? 'Story' : 'post'} to ${target}?`
         : `Schedule ${idsToSchedule.size} posts to ${target}?`
     );
     if (!confirmed) return;
@@ -2417,6 +2467,7 @@ export default function CalendarPage() {
         late_post_id: post.late_post_id ?? null,
         target_platforms: post.target_platforms ?? [],
         tags: post.tags ?? [],
+        post_format: post.post_format ?? 'post',
       });
     }
   };
@@ -3239,6 +3290,11 @@ export default function CalendarPage() {
           onChangeTime={(newTime) => {
             const post = Object.values(scheduledPosts).flat().find(p => p.id === postDetailModal.id);
             return post ? handleEditScheduledPost(post, newTime) : Promise.resolve('Post not found');
+          }}
+          onChangePostFormat={async (format) => {
+            const ok = await handleUpdatePostFormat(postDetailModal.id, format);
+            if (ok) setPostDetailModal(prev => prev ? { ...prev, post_format: format } : prev);
+            return ok;
           }}
           onChangeTargetPlatforms={async (platforms) => {
             const ok = await handleUpdateTargetPlatforms(postDetailModal.id, platforms);

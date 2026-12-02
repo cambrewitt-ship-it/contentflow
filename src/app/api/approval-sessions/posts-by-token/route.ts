@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import logger from '@/lib/logger';
+import { isStory } from '@/lib/postFormat';
 
 interface ApprovalBoardPost {
   id: string;
@@ -12,6 +13,7 @@ interface ApprovalBoardPost {
   project_id?: string;
   client_id?: string;
   target_platforms?: string[] | null;
+  post_format?: 'post' | 'story';
   approval?: {
     post_id: string;
     post_type: string;
@@ -184,11 +186,24 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // Stories (post_format, migration 041) — read on their own so links still work before it's run
+    const storyIds = new Set<string>();
+    if (selectedPlannerPostIds.length > 0) {
+      const { data: formats, error: formatError } = await supabase
+        .from('calendar_scheduled_posts')
+        .select('id, post_format')
+        .in('id', selectedPlannerPostIds);
+      if (!formatError) {
+        for (const row of formats ?? []) if (isStory(row)) storyIds.add(row.id as string);
+      }
+    }
+
     // Combine and format posts
     const allPosts: ApprovalBoardPost[] = [
       ...(scheduledPosts || []).map(post => ({
         ...post,
         post_type: 'planner_scheduled' as const,
+        post_format: storyIds.has(post.id) ? 'story' as const : 'post' as const,
         scheduled_date: post.scheduled_date || '',
         approval: approvals?.find(a => a.post_id === post.id && a.post_type === 'planner_scheduled')
       })),

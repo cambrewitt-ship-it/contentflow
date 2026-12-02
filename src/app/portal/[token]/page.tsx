@@ -1951,6 +1951,7 @@ export default function PortalCalendarPage() {
             late_status: post.late_status ?? null,
             target_platforms: (post as any).target_platforms ?? [],
             tags: post.tags ?? [],
+            post_format: (post as any).post_format ?? 'post',
             one_time_approval: (post as any).one_time_approval ?? null,
           },
         });

@@ -14,6 +14,8 @@ import { ThinkingIndicator } from '@/components/ThinkingIndicator';
 import { GeneratePromptBox, ChatRefineInput } from '@/components/CaptionPrompt';
 import { useInputGlide } from '@/hooks/useInputGlide';
 import { PlatformPicker } from '@/components/PlatformBadges';
+import { PostFormatToggle, StoryPreview, StoryRulesNote } from '@/components/StoryFormat';
+import { platformSupportsStories, type PostFormat } from '@/lib/postFormat';
 import { normalizeTargetPlatforms, type TargetPlatform } from '@/lib/targetPlatforms';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -124,6 +126,7 @@ function CreatePostModalContent({
 
   const [selectedPlatform, setSelectedPlatform] = useState<PreviewPlatform>('instagram');
   const [targetPlatforms, setTargetPlatforms] = useState<TargetPlatform[]>([]);
+  const [postFormat, setPostFormat] = useState<PostFormat>('post');
   const [customCaption, setCustomCaption] = useState('');
   const [customMode, setCustomMode] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -142,6 +145,8 @@ function CreatePostModalContent({
   const [error, setError] = useState<string | null>(null);
   const [existingPost, setExistingPost] = useState<UnscheduledPostOption | null>(null);
   const [existingCaption, setExistingCaption] = useState('');
+  // Stories are only for new posts here (an existing unscheduled draft keeps its format)
+  const isStoryDraft = postFormat === 'story' && !existingPost;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const showChatWindow = chatMode && !customMode && chatMessages.length > 0;
@@ -283,7 +288,10 @@ function CreatePostModalContent({
 
   const canSubmit = existingPost
     ? !!selectedDateKey && !!selectedTime && !isSubmitting
-    : allUploaded && !!activeCaptionText.trim() && !!selectedDateKey && !!selectedTime && !isSubmitting;
+    : allUploaded &&
+      // A Story needs a photo or video but no caption (Stories don't show one)
+      (isStoryDraft ? uploadedImages.length > 0 : !!activeCaptionText.trim()) &&
+      !!selectedDateKey && !!selectedTime && !isSubmitting;
 
   const handleSubmit = async () => {
     if (existingPost) {
@@ -301,7 +309,7 @@ function CreatePostModalContent({
       }
       return;
     }
-    if (!canSubmit || !selectedDateKey || !activeCaptionText.trim()) return;
+    if (!canSubmit || !selectedDateKey || (!isStoryDraft && !activeCaptionText.trim())) return;
     setIsSubmitting(true);
     setError(null);
     try {
@@ -319,6 +327,7 @@ function CreatePostModalContent({
             image_url: mediaUrls[0],
             media_urls: mediaUrls.length > 1 ? mediaUrls : null,
             target_platforms: targetPlatforms,
+            ...(isStoryDraft && { post_format: 'story' }),
             scheduled_date: selectedDateKey,
             scheduled_time: `${selectedTime}:00`,
             post_notes: postNotes || '',
@@ -371,6 +380,16 @@ function CreatePostModalContent({
         <div className="flex-1 overflow-hidden flex flex-col lg:flex-row">
           {/* LEFT — live social preview */}
           <div className="lg:w-[42%] flex-shrink-0 bg-gray-50 flex flex-col lg:border-r border-b lg:border-b-0 border-gray-100 overflow-y-auto">
+            {isStoryDraft ? (
+              <div className="px-3 pt-4 pb-2">
+                <StoryPreview
+                  mediaUrls={previewUrls}
+                  accountName={accountName}
+                  accountAvatarUrl={accountAvatarUrl}
+                  targetPlatforms={targetPlatforms}
+                />
+              </div>
+            ) : (
             <div className="flex items-center gap-1 px-4 pt-4 pb-2 flex-shrink-0">
               {PREVIEW_PLATFORMS.map((p) => (
                 <button
@@ -387,7 +406,9 @@ function CreatePostModalContent({
                 </button>
               ))}
             </div>
+            )}
             <div className="flex-1 px-3 pb-4">
+              {!isStoryDraft && (
               <SocialPreviewCard
                 platform={selectedPlatform}
                 accountName={accountName || "Your Account"}
@@ -404,6 +425,7 @@ function CreatePostModalContent({
                 scheduledDate={selectedDateKey ?? undefined}
                 scheduledTime={selectedTime}
               />
+              )}
 
               {!existingPost && uploadedImages.length > 0 && (
                 <div className="mt-3">
@@ -611,6 +633,22 @@ function CreatePostModalContent({
                   : 'Select several photos at once (or keep adding) to make a carousel.'}
               </p>
             </div>
+
+            {/* Feed post or Story */}
+            {!existingPost && (
+              <div>
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Post as</p>
+                <PostFormatToggle
+                  value={postFormat}
+                  onChange={(format) => {
+                    setPostFormat(format);
+                    // Stories only go to Instagram / Facebook
+                    if (format === 'story') setTargetPlatforms((prev) => prev.filter((p) => platformSupportsStories(p)));
+                  }}
+                />
+                {isStoryDraft && <StoryRulesNote mediaCount={uploadedImages.length} targetPlatforms={targetPlatforms} />}
+              </div>
+            )}
 
             {/* Intended platforms */}
             <div>
