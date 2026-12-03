@@ -7,6 +7,8 @@ import { extractVideoThumbnail } from '@/lib/videoUtils';
 import { prepareImageDataForAI } from '@/lib/imageCompression';
 import { readCaptionStream } from '@/lib/captionStream';
 import { SocialPreviewCard } from '@/components/SocialPreviewCard';
+import { PostFormatToggle, StoryPreview, StoryRulesNote } from '@/components/StoryFormat';
+import type { PostFormat } from '@/lib/postFormat';
 import { WeekDayChooser } from '@/components/WeekDayChooser';
 import { ChatCaptionOption } from '@/components/ChatCaptionOption';
 import { GeneratePromptBox, ChatRefineInput } from '@/components/CaptionPrompt';
@@ -95,6 +97,9 @@ export function PortalCreatePostModal({ open, onClose, token, clientId, weekStar
   const [showCreditDialog, setShowCreditDialog] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // New calendar posts can be Stories (a photo/video, no caption); queue uploads can't
+  const [postFormat, setPostFormat] = useState<PostFormat>('post');
+  const isStoryDraft = !isQueue && postFormat === 'story';
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const showChatWindow = chatMode && chatMessages.length > 0;
@@ -105,6 +110,7 @@ export function PortalCreatePostModal({ open, onClose, token, clientId, weekStar
     mediaList.forEach((m) => { if (m.preview.startsWith('blob:')) URL.revokeObjectURL(m.preview); });
     setMediaList([]);
     setActiveMediaId(null);
+    setPostFormat('post');
     setPostNotes('');
     setCaptions([]);
     setSelectedCaptionId(null);
@@ -449,7 +455,9 @@ export function PortalCreatePostModal({ open, onClose, token, clientId, weekStar
 
   const canSubmit = isQueue
     ? allUploaded && !isSubmitting
-    : allUploaded && !!activeCaptionText.trim() && !!selectedDateKey && !!selectedTime && !isSubmitting;
+    : allUploaded &&
+      (isStoryDraft ? mediaList.length > 0 : !!activeCaptionText.trim()) &&
+      !!selectedDateKey && !!selectedTime && !isSubmitting;
 
   // Queue mode: save each photo as an unscheduled portal upload (several photos = one carousel group),
   // the same records the Content Upload form's "Add to Queue" creates.
@@ -508,6 +516,7 @@ export function PortalCreatePostModal({ open, onClose, token, clientId, weekStar
           image_url: mediaUrls[0],
           media_urls: mediaUrls.length > 1 ? mediaUrls : null,
           post_notes: postNotes || '',
+          ...(isStoryDraft && { post_format: 'story' }),
           scheduled_date: selectedDateKey,
           scheduled_time: `${selectedTime}:00`,
         }),
@@ -558,6 +567,15 @@ export function PortalCreatePostModal({ open, onClose, token, clientId, weekStar
         <div className="flex-1 overflow-hidden flex flex-col lg:flex-row">
           {/* LEFT — live social preview */}
           <div className="lg:w-[42%] flex-shrink-0 bg-gray-50 flex flex-col lg:border-r border-b lg:border-b-0 border-gray-100 overflow-y-auto">
+            {isStoryDraft ? (
+              <div className="px-3 pt-4 pb-2">
+                <StoryPreview
+                  mediaUrls={mediaList.map((m) => m.blobUrl || m.preview)}
+                  accountName={brandName}
+                  accountAvatarUrl={brandLogoUrl}
+                />
+              </div>
+            ) : (
             <div className="flex items-center gap-1 px-4 pt-4 pb-2 flex-shrink-0">
               {PREVIEW_PLATFORMS.map((p) => (
                 <button
@@ -574,7 +592,9 @@ export function PortalCreatePostModal({ open, onClose, token, clientId, weekStar
                 </button>
               ))}
             </div>
+            )}
             <div className="flex-1 px-3 pb-4">
+              {!isStoryDraft && (
               <SocialPreviewCard
                 platform={selectedPlatform}
                 accountName={brandName || 'Your Account'}
@@ -590,6 +610,7 @@ export function PortalCreatePostModal({ open, onClose, token, clientId, weekStar
                 scheduledDate={selectedDateKey ?? undefined}
                 scheduledTime={selectedTime}
               />
+              )}
 
               {mediaList.length > 0 && (
                 <div className="mt-3">
@@ -657,6 +678,15 @@ export function PortalCreatePostModal({ open, onClose, token, clientId, weekStar
             {error && (
               <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                 {error}
+              </div>
+            )}
+
+            {/* Feed post or Story */}
+            {!isQueue && (
+              <div>
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Post as</p>
+                <PostFormatToggle value={postFormat} onChange={setPostFormat} />
+                {isStoryDraft && <StoryRulesNote mediaCount={mediaList.length} />}
               </div>
             )}
 
@@ -859,7 +889,7 @@ export function PortalCreatePostModal({ open, onClose, token, clientId, weekStar
               className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold bg-gray-900 text-white rounded-lg hover:bg-gray-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-              {isQueue ? 'Add to Queue' : 'Add to calendar'}
+              {isQueue ? 'Add to Queue' : isStoryDraft ? 'Add Story to calendar' : 'Add to calendar'}
             </button>
           </div>
         </div>

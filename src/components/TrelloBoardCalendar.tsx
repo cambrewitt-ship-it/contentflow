@@ -63,6 +63,8 @@ import {
   type WeekEntry,
 } from '@/components/ColumnViewCalendar';
 import { PlatformBadges } from '@/components/PlatformBadges';
+import { STORY_CARD_EDGE, StoryBadge } from '@/components/StoryFormat';
+import { isStory } from '@/lib/postFormat';
 import { PostTagPicker, type PostTag } from '@/components/PostTagPicker';
 import { getPublishStatus } from '@/components/PublishStatusBadge';
 import { VideoThumbnail } from '@/components/VideoThumbnail';
@@ -389,6 +391,7 @@ function BoardCard({
 
   const cover = media[0];
   const tags: Array<{ id: string; name: string; color: string }> = post.tags ?? [];
+  const storyPost = !isUpload && isStory(post);
   const publish = isUpload ? null : getPublishStatus(post as any);
   const hasFeedback = !!(post.client_feedback || post.client_comments || post.approval?.client_comments || post.approval_comment);
   const time = post.scheduled_time
@@ -500,7 +503,7 @@ function BoardCard({
         isUpload ? 'cursor-pointer' : 'cursor-pointer active:cursor-grabbing'
       } ${isDragging ? 'opacity-40' : ''} ${isDeleting ? 'opacity-50 pointer-events-none' : ''} ${
         isSelected ? 'ring-2 ring-blue-500' : ''
-      } ${isNativeDragOver || isDropDay ? 'ring-2 ring-blue-500 bg-blue-50' : ''}`}
+      } ${isNativeDragOver || isDropDay ? 'ring-2 ring-blue-500 bg-blue-50' : ''} ${storyPost ? STORY_CARD_EDGE : ''}`}
     >
       {quickActions}
       {canTag && tagAnchor && (
@@ -523,6 +526,11 @@ function BoardCard({
 
         <div className="min-w-0 flex-1">
           {/* Labels row — Trello-style colour bars; click any label to show/hide label names board-wide. */}
+          {storyPost && (
+            <div className="mb-1.5">
+              <StoryBadge solid />
+            </div>
+          )}
           {(tags.length > 0 || isUpload) && (
             <div className="flex flex-wrap gap-1 mb-1.5 pr-16">
               {[
@@ -554,7 +562,7 @@ function BoardCard({
           <p className={`text-sm leading-5 text-[#172b4d] break-words ${compact ? 'line-clamp-2' : 'line-clamp-3'} ${
             !cover && tags.length === 0 && !isUpload ? 'pr-16' : ''
           }`}>
-            {text || <span className="text-[#626f86] italic">{isUpload ? 'Client upload' : 'No caption'}</span>}
+            {text || <span className="text-[#626f86] italic">{isUpload ? 'Client upload' : storyPost ? 'Story — no caption needed' : 'No caption'}</span>}
           </p>
 
           {/* Badges row */}
@@ -936,6 +944,7 @@ function MonthPostCard({
   const coverUrl: string | undefined = isUpload ? upload?.file_url ?? post.image_url : post.media_urls?.[0] ?? post.image_url;
   const coverIsVideo = isUpload ? upload?.file_type?.startsWith('video/') ?? false : coverUrl ? isVideoUrl(coverUrl) : false;
   const text = (isUpload ? upload?.notes || '' : post.caption || '').trim();
+  const storyPost = !isUpload && isStory(post);
   const status = isUpload ? (upload?.one_time_approval?.approval_status as string | undefined) : post.approval_status;
   const approval = status ? APPROVAL_STYLES[status] ?? APPROVAL_STYLES.pending : null;
   const publish = isUpload ? null : getPublishStatus(post as any);
@@ -955,7 +964,9 @@ function MonthPostCard({
       title={text || undefined}
       className={`group/card relative rounded-md bg-white ${TRELLO_SHADOW} hover:ring-2 hover:ring-[#388bff] transition-shadow cursor-pointer overflow-hidden ${
         isDragging ? 'opacity-40' : ''
-      } ${isDeleting ? 'opacity-50 pointer-events-none' : ''} ${isSelected ? 'ring-2 ring-blue-500' : ''}`}
+      } ${isDeleting ? 'opacity-50 pointer-events-none' : ''} ${isSelected ? 'ring-2 ring-blue-500' : ''} ${
+        storyPost ? STORY_CARD_EDGE : ''
+      }`}
     >
       {!isUpload && onTogglePostSelection && (
         <button
@@ -1001,8 +1012,9 @@ function MonthPostCard({
           // eslint-disable-next-line @next/next/no-img-element
           <img src={coverUrl} alt="" loading="lazy" draggable={false} className="w-6 h-6 rounded object-cover flex-shrink-0" />
         )}
+        {storyPost && <StoryBadge size="xs" solid />}
         <span className="min-w-0 flex-1 truncate text-xs text-[#172b4d]">
-          {text || <span className="italic text-[#626f86]">{isUpload ? 'Client upload' : 'No caption'}</span>}
+          {text || <span className="italic text-[#626f86]">{isUpload ? 'Client upload' : storyPost ? 'Story' : 'No caption'}</span>}
         </span>
       </div>
 
@@ -1788,7 +1800,7 @@ export const TrelloBoardCalendar = forwardRef<ColumnViewCalendarHandle, TrelloBo
                     compact={isMonth}
                   />
                   <div className={`${isMonth ? 'text-xs' : 'text-sm'} rounded-lg bg-white shadow-2xl ring-2 ring-blue-500 px-3 py-2 text-[#172b4d] line-clamp-3`}>
-                    {activePost.post.caption || 'Post'}
+                    {activePost.post.caption || (isStory(activePost.post) ? 'Story' : 'Post')}
                   </div>
                 </div>
               ) : null}

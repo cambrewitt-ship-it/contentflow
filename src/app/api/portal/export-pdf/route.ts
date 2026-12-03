@@ -6,6 +6,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { resolvePortalToken } from '@/lib/portalAuth';
 import { getRequestAppUrl } from '@/lib/requestAppUrl';
+import { drawStoryImageTag, drawStoryLabel, fetchStoryPostIds } from '@/lib/pdfStory';
 import {
   VIDEO_LABEL_HEIGHT,
   drawPlayButton,
@@ -164,6 +165,7 @@ export async function POST(request: NextRequest) {
 
     // Fetch any IDs not found in calendar_scheduled_posts — they're portal uploads
     const foundPostIds = new Set((calendarPosts || []).map(p => p.id));
+    const storyIds = await fetchStoryPostIds(supabase, Array.from(foundPostIds));
     const uploadIds = postIds.filter((id: string) => !foundPostIds.has(id));
 
     let uploadRows: Array<{ id: string; caption: string; image_url: string | null; platforms_scheduled: null; scheduled_date: string; scheduled_time: string | null }> = [];
@@ -377,6 +379,13 @@ export async function POST(request: NextRequest) {
       const textWidth = actualImageWidth;
       let textY = imageY + actualImageHeight + 4;
 
+      // Stories: tag on the image + a label line, so the plan shows what goes out as a Story
+      const storyPost = storyIds.has(post.id);
+      if (storyPost) {
+        drawStoryImageTag(doc, imageX, imageY);
+        textY += drawStoryLabel(doc, textX, textY);
+      }
+
       if (isVideo) {
         drawVideoPortalLabel(doc, columnCenterX, textY + 1, portalPostUrl(appUrl, token, post.id));
         textY += VIDEO_LABEL_HEIGHT - 2;
@@ -395,8 +404,9 @@ export async function POST(request: NextRequest) {
         textY += 6;
       }
 
-      const rawCaption = post.caption || 'No caption';
-      const captionText = cleanTextForPDF(rawCaption) || 'No caption';
+      const noCaption = storyPost ? 'No caption needed for a Story' : 'No caption';
+      const rawCaption = post.caption || noCaption;
+      const captionText = cleanTextForPDF(rawCaption) || noCaption;
       doc.setTextColor(60, 60, 60);
       if (hasEmojiOrUnicode(captionText)) doc.setFont('NotoSans', 'normal');
       else doc.setFont('helvetica', 'normal');

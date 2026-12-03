@@ -6,6 +6,8 @@ import sizeOf from 'image-size';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { createSupabaseWithToken } from '@/lib/supabaseServer';
+import { drawStoryImageTag, drawStoryLabel } from '@/lib/pdfStory';
+import { isStory } from '@/lib/postFormat';
 import { getRequestAppUrl } from '@/lib/requestAppUrl';
 import {
   VIDEO_LABEL_HEIGHT,
@@ -633,6 +635,13 @@ export async function POST(request: NextRequest) {
         const textWidth = actualImageWidth; // Text width matches image width exactly
         let textY = imageY + actualImageHeight + 4; // Position text below image
 
+        // Stories: tag on the image + a label line, so the plan shows what goes out as a Story
+        const storyPost = isStory(post);
+        if (storyPost) {
+          drawStoryImageTag(doc, imageX, imageY);
+          textY += drawStoryLabel(doc, textX, textY);
+        }
+
         if (isVideo) {
           drawVideoPortalLabel(doc, columnCenterX, textY + 1, portalPostUrl(appUrl, client.portal_token, post.id));
           textY += VIDEO_LABEL_HEIGHT - 2;
@@ -663,9 +672,10 @@ export async function POST(request: NextRequest) {
         // Caption
         doc.setTextColor(60, 60, 60);
         
-        const rawCaption = post.caption || 'No caption';
+        const noCaption = storyPost ? 'No caption needed for a Story' : 'No caption';
+        const rawCaption = post.caption || noCaption;
         const cleanedCaption = cleanTextForPDF(rawCaption);
-        const captionText = cleanedCaption || 'No caption';
+        const captionText = cleanedCaption || noCaption;
         
         // Use NotoSans if text contains emojis/Unicode, otherwise use Helvetica for better spacing
         if (hasEmojiOrUnicode(captionText)) {

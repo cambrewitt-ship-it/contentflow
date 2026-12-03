@@ -26,6 +26,7 @@ import { dragHasExternalMedia, extractDroppedMediaFiles } from '@/lib/droppedMed
 import { QuickScheduleDayTimePicker } from '@/components/QuickScheduleDayTimePicker';
 import { VideoThumbnail } from '@/components/VideoThumbnail';
 import { isVideoUrl } from '@/lib/videoUtils';
+import { StoryBadge } from '@/components/StoryFormat';
 import { POST_FORMAT_SETUP_ERROR, isStory, platformSupportsStories, type PostFormat } from '@/lib/postFormat';
 import { InstagramFeedPreview, buildFeedPreviewItems } from '@/components/InstagramFeedPreview';
 
@@ -1417,6 +1418,8 @@ export default function CalendarPage() {
           image_url: post.image_url,
           media_urls: post.media_urls ?? null,
           post_notes: post.post_notes,
+          // A Story draft (from Content Suite) stays a Story on the calendar
+          ...(isStory(post) && { post_format: 'story' as const }),
           scheduled_date: scheduledDate,
           scheduled_time: scheduledTime
         }
@@ -1571,6 +1574,8 @@ export default function CalendarPage() {
           image_url: post.image_url,
           media_urls: post.media_urls ?? null,
           post_notes: post.post_notes,
+          // A Story draft (from Content Suite) stays a Story on the calendar
+          ...(isStory(post) && { post_format: 'story' as const }),
           scheduled_date: scheduledDate,
           scheduled_time: scheduledTime
         }
@@ -2766,6 +2771,7 @@ export default function CalendarPage() {
             });
 
             const hasEmptyCaptions = postsToSchedule.some(post => {
+              if (isStory(post)) return false; // Stories show no caption
               const currentCaption = editingCaptions[post.id] || post.caption || '';
               return currentCaption.trim().length === 0;
             });
@@ -2918,6 +2924,11 @@ export default function CalendarPage() {
                           e.currentTarget.src = '/api/placeholder/100/100';
                         }}
                       />
+                      )}
+                      {isStory(post) && (
+                        <span className="absolute top-1.5 left-1.5">
+                          <StoryBadge size="xs" solid />
+                        </span>
                       )}
                       {/* Action buttons */}
                       <div className="absolute top-1.5 right-1.5 flex flex-col gap-1">

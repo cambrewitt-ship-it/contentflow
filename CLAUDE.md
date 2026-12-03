@@ -55,7 +55,14 @@ the whole codebase (and Vercel env vars).
   saving a Story returns `POST_FORMAT_SETUP_ERROR`). Helpers in `src/lib/postFormat.ts`, UI in
   `src/components/StoryFormat.tsx` (`PostFormatToggle`, `StoryBadge`, `StoryPreview`, `StoryRulesNote`).
 - Set with the "Post as" toggle in the calendar post modal (`ClientPostDetailModal`, via `PATCH /api/calendar/scheduled`
-  `{ post_format }`) and in Create Post. Locked once the post has been sent to Zernio. Cards show a "Story" badge.
+  `{ post_format }`), Create Post, Content Suite (Add to Calendar / Schedule) and the portal's New post. Locked once
+  the post has been sent to Zernio. A Story needs a photo or video but **never a caption** — keep any new
+  "add to calendar"/schedule path that checks captions skipping Stories.
+- Content Suite's undated Stories go to `calendar_unscheduled_posts.post_format` (migrations/042-story-drafts.sql) and stay
+  Stories when dropped on a day (`scheduleUnscheduledPost` passes `post_format`).
+- Every calendar view marks Stories: a sky left edge (`STORY_CARD_EDGE`) plus a solid "Story" badge on board/month/column
+  cards and unscheduled drafts. PDF exports (`/api/calendar/export-pdf`, `/api/portal/export-pdf`) draw a "STORY" tag on
+  the image and a label line (`src/lib/pdfStory.ts`).
 - `/api/late/schedule-post` reads `post_format` itself: a Story goes to Zernio with
   `platformSpecificData: { contentType: 'story' }` on each platform, only the first photo/video, no first comment,
   no caption required. Instagram and Facebook only (`STORY_PLATFORMS`); other platforms and Stories without media are

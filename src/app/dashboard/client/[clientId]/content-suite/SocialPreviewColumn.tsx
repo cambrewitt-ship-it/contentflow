@@ -20,6 +20,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { useAuth } from '@/contexts/AuthContext'
 import { accountFullName } from '@/lib/socialAccounts'
+import { PostFormatToggle, StoryPreview, StoryRulesNote } from '@/components/StoryFormat'
+import type { PostFormat } from '@/lib/postFormat'
 
 const PREVIEW_PLATFORM_LABELS: Record<string, string> = {
   facebook:  'Facebook',
@@ -73,6 +75,9 @@ interface SocialPreviewColumnProps {
   onOpenScheduleModal?: () => void
   /** Opens the Design Studio on the photo being previewed. */
   onEditActiveImage?: () => void
+  /** Feed post or Story for what's being made (Stories need a photo/video, no caption). */
+  postFormat?: PostFormat
+  onPostFormatChange?: (format: PostFormat) => void
 }
 
 export function SocialPreviewColumn({
@@ -93,7 +98,10 @@ export function SocialPreviewColumn({
   customCaptionFromPreview = '',
   onOpenScheduleModal,
   onEditActiveImage,
+  postFormat = 'post',
+  onPostFormatChange,
 }: SocialPreviewColumnProps) {
+  const isStoryDraft = postFormat === 'story' && !isEditing
   const { getAccessToken } = useAuth()
   const {
     uploadedImages,
@@ -1184,8 +1192,11 @@ export function SocialPreviewColumn({
                 !img.blobUrl && (img.preview?.startsWith('blob:') || img.preview?.startsWith('data:'))
               )
               const selectedCaption = getSelectedCaption ? getSelectedCaption() : ''
+              // A Story needs a photo or video but no caption
               const isDisabled = isSendingToScheduler || 
-                (!customCaptionFromPreview.trim() && !selectedCaption) ||
+                (isStoryDraft
+                  ? uploadedImages.length === 0
+                  : !customCaptionFromPreview.trim() && !selectedCaption) ||
                 hasUploadingImages
               
               return (
@@ -1201,7 +1212,7 @@ export function SocialPreviewColumn({
                   className="w-full bg-gradient-to-r from-blue-500 to-blue-700 hover:from-blue-600 hover:to-blue-800 text-white disabled:opacity-50"
                 >
                   <Send className="w-5 h-5 mr-2 text-white" />
-                  Schedule
+                  {isStoryDraft ? 'Schedule Story' : 'Schedule'}
                 </Button>
               )
             })()}
@@ -1211,6 +1222,14 @@ export function SocialPreviewColumn({
         {/* Action Buttons - Below header */}
         {!isEditing && (
           <div className="px-6 -mt-4 pb-4 space-y-3 border-b border-gray-200">
+            {/* Feed post or Story */}
+            {onPostFormatChange && (
+              <div>
+                <PostFormatToggle value={postFormat} onChange={onPostFormatChange} />
+                {isStoryDraft && <StoryRulesNote mediaCount={uploadedImages.length} />}
+              </div>
+            )}
+
             {/* Add to Calendar Button */}
             {(() => {
               // Check if any images are still uploading
@@ -1218,8 +1237,11 @@ export function SocialPreviewColumn({
                 !img.blobUrl && (img.preview?.startsWith('blob:') || img.preview?.startsWith('data:'))
               )
               const selectedCaption = getSelectedCaption ? getSelectedCaption() : ''
+              // A Story needs a photo or video but no caption
               const isDisabled = isSendingToScheduler || 
-                (!customCaptionFromPreview.trim() && !selectedCaption) ||
+                (isStoryDraft
+                  ? uploadedImages.length === 0
+                  : !customCaptionFromPreview.trim() && !selectedCaption) ||
                 hasUploadingImages
               
               return (
@@ -1245,7 +1267,7 @@ export function SocialPreviewColumn({
                   ) : (
                     <>
                       <Calendar className="w-5 h-5 mr-2" />
-                      Add to Calendar
+                      {isStoryDraft ? 'Add Story to Calendar' : 'Add to Calendar'}
                     </>
                   )}
                 </Button>
@@ -1427,7 +1449,13 @@ export function SocialPreviewColumn({
                       </div>
                     )
                   })()}
-                  {(uploadedImages.length > 0 || selectedPreviewPlatform === 'linkedin' || selectedPreviewPlatform === 'tiktok') ? renderPlatformPreview() : (
+                  {isStoryDraft ? (
+                    <StoryPreview
+                      mediaUrls={uploadedImages.map(img => img.blobUrl || img.preview)}
+                      accountName={clientName}
+                      accountAvatarUrl={clientLogo}
+                    />
+                  ) : (uploadedImages.length > 0 || selectedPreviewPlatform === 'linkedin' || selectedPreviewPlatform === 'tiktok') ? renderPlatformPreview() : (
                     <div className="bg-white border border-gray-200 rounded-lg overflow-hidden max-w-sm mx-auto">
                       {/* Platform Header */}
                       {selectedPreviewPlatform === 'facebook' && (

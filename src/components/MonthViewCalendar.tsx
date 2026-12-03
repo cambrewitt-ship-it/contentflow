@@ -3,6 +3,8 @@
 import { ChevronLeft, ChevronRight, Calendar, Upload, Plus, FileText, CalendarDays } from 'lucide-react'
 import { useState, useMemo } from 'react'
 import { SafeImage } from './SafeImage'
+import { StoryBadge } from './StoryFormat'
+import { isStory } from '@/lib/postFormat'
 import { type CalendarEvent, EVENT_COLOR_CLASSES } from './CalendarEventModal'
 
 interface Post {
@@ -522,15 +524,20 @@ export function MonthViewCalendar({
                         post.image_url && (
                           <div
                             key={post.id}
-                            className="relative w-full rounded border border-gray-200 overflow-hidden"
+                            className={`relative w-full rounded border overflow-hidden ${isStory(post) ? 'border-sky-500 border-2' : 'border-gray-200'}`}
                           >
                             <SafeImage
                               src={post.image_url}
-                              alt={post.caption ? post.caption.substring(0, 20) : 'Post'}
+                              alt={post.caption ? post.caption.substring(0, 20) : isStory(post) ? 'Story' : 'Post'}
                               className="w-full h-auto object-contain"
                               placeholderBgColor="bg-gray-200"
                               placeholderIconColor="text-gray-400"
                             />
+                            {isStory(post) && (
+                              <span className="absolute top-1 left-1">
+                                <StoryBadge size="xs" solid />
+                              </span>
+                            )}
                           </div>
                         )
                       ))}

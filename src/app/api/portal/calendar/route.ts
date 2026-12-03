@@ -7,7 +7,7 @@ import { normalizeTimeOfDay, syncLateSchedule } from '@/lib/lateReschedule';
 import { getPortalMember } from '@/lib/portalMembers';
 import { getRequestAppUrl } from '@/lib/requestAppUrl';
 import { notifyApprovalWatchersAfterResponse } from '@/lib/approvalWatchers';
-import { isStory } from '@/lib/postFormat';
+import { isMissingPostFormatColumn, isStory, normalizePostFormat } from '@/lib/postFormat';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -231,6 +231,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const { token, caption, image_url, post_notes, scheduled_date, scheduled_time } = body;
+    const postFormat = normalizePostFormat(body.post_format);
     const mediaUrlsResult = mediaUrlsSchema.safeParse(body.media_urls);
     if (!mediaUrlsResult.success) {
       return NextResponse.json({ error: 'media_urls must be a list of up to 20 https URLs' }, { status: 400 });
@@ -265,11 +266,15 @@ export async function POST(request: NextRequest) {
         image_url: image_url ?? null,
         media_urls: mediaUrls,
         post_notes: post_notes ?? null,
+        ...(postFormat === 'story' && { post_format: postFormat }),
         scheduled_date,
         scheduled_time,
         created_at: now,
       });
 
+    if (postFormat === 'story' && isMissingPostFormatColumn(insertError)) {
+      return NextResponse.json({ error: 'Stories aren’t switched on for this calendar yet' }, { status: 503 });
+    }
     if (insertError) {
       logger.error('Error creating portal scheduled post:', insertError);
       return NextResponse.json({ error: 'Failed to create post' }, { status: 500 });
@@ -284,6 +289,7 @@ export async function POST(request: NextRequest) {
         image_url: image_url ?? null,
         media_urls: mediaUrls,
         post_notes: post_notes ?? null,
+        post_format: postFormat,
         scheduled_date,
         scheduled_time,
         created_at: now,

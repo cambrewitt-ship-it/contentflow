@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useMemo, ChangeEvent, useImperative
 import { Calendar, CheckCircle, AlertTriangle, XCircle, Minus, Tag, FileText, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { CarouselMedia } from '@/components/CarouselMedia';
 import { PlatformBadges } from '@/components/PlatformBadges';
-import { StoryBadge } from '@/components/StoryFormat';
+import { STORY_CARD_EDGE, StoryBadge } from '@/components/StoryFormat';
 import { isStory } from '@/lib/postFormat';
 import { PublishStatusBadge, getPublishStatus } from '@/components/PublishStatusBadge';
 import { isVideoUrl } from '@/lib/videoUtils';
@@ -580,7 +580,9 @@ function SortablePostCard({
       onClick={() => onPostClick?.(post)}
       className={`rounded-lg border-2 p-3 mb-2 transition-all duration-200 cursor-pointer hover:shadow-md ${
         isNativeDragOver ? 'border-blue-400 bg-blue-50 ring-2 ring-blue-300' : isCalendarSelected ? 'border-blue-500 bg-blue-50 shadow-lg shadow-blue-200/50' : getCardStyling()
-      } ${isDragging ? 'opacity-50 scale-105 cursor-grabbing' : ''} ${isEditingTime ? 'opacity-50 bg-blue-50 border-blue-300' : ''}`}
+      } ${isDragging ? 'opacity-50 scale-105 cursor-grabbing' : ''} ${isEditingTime ? 'opacity-50 bg-blue-50 border-blue-300' : ''} ${
+        isStory(post) ? STORY_CARD_EDGE : ''
+      }`}
     >
       {/* Scheduled/posted-to platforms + when */}
       {getPublishStatus(post) && (
@@ -595,7 +597,7 @@ function SortablePostCard({
           <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-gray-700">
             {post.scheduled_date ? formatDate(post.scheduled_date) : ''}
             <PlatformBadges platforms={post.target_platforms} size={16} />
-            {isStory(post) && <StoryBadge size="xs" />}
+            {isStory(post) && <StoryBadge size="xs" solid />}
           </span>
           {post.scheduled_time && (
             <span className="text-[11px] text-gray-500">

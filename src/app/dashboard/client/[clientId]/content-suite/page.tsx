@@ -74,6 +74,7 @@ interface PageProps {
 
 import { useContentStore } from '@/lib/contentStore'
 import { CaptionTextarea } from '@/components/caption-library/CaptionTextarea'
+import { platformSupportsStories, type PostFormat } from '@/lib/postFormat'
 
 export default function ContentSuitePage({ params }: PageProps) {
   const { clientId } = use(params)
@@ -112,6 +113,8 @@ export default function ContentSuitePage({ params }: PageProps) {
   
   // Schedule modal state
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false)
+  // Feed post or Story for new content (Stories need a photo/video but no caption)
+  const [postFormat, setPostFormat] = useState<PostFormat>('post')
 
   // Connected accounts for scheduling
   const [connectedAccounts, setConnectedAccounts] = useState<any[]>([])
@@ -542,8 +545,13 @@ export default function ContentSuitePage({ params }: PageProps) {
     
     console.log('Adding to calendar - caption length:', selectedCaption?.length || 0, 'images count:', uploadedImages.length, 'project_id:', selectedProjectId)
     
-    // Validate we have required content
-    if (!selectedCaption || selectedCaption.trim() === '') {
+    // Validate we have required content. A Story shows no caption, so it only needs a photo or video.
+    const isStoryDraft = postFormat === 'story'
+    if (isStoryDraft && uploadedImages.length === 0) {
+      alert('Add a photo or video for this Story')
+      return false
+    }
+    if (!isStoryDraft && (!selectedCaption || selectedCaption.trim() === '')) {
       alert('Please provide a caption for your post')
       return false
     }
@@ -596,9 +604,10 @@ export default function ContentSuitePage({ params }: PageProps) {
         const scheduledPostData = {
           client_id: clientId,
           project_id: selectedProjectId,
-          caption: selectedCaption,
+          caption: selectedCaption || '',
           image_url: imageUrl,
           media_urls: carouselUrls,
+          ...(isStoryDraft && { post_format: 'story' }),
           scheduled_date: preloadedContent?.scheduledDate,
           scheduled_time: scheduledTime,
           post_notes: '',
@@ -637,9 +646,10 @@ export default function ContentSuitePage({ params }: PageProps) {
         const postData = {
           client_id: clientId,
           project_id: selectedProjectId,
-          caption: selectedCaption,
+          caption: selectedCaption || '',
           image_url: imageUrl,
           media_urls: carouselUrls,
+          ...(isStoryDraft && { post_format: 'story' }),
           post_notes: '',
         }
         
@@ -689,7 +699,8 @@ export default function ContentSuitePage({ params }: PageProps) {
       }
       
       // Show success message and stay on page instead of navigating
-      setMessage({ type: 'success', text: 'Successfully added to calendar!' })
+      setMessage({ type: 'success', text: isStoryDraft ? 'Story added to calendar!' : 'Successfully added to calendar!' })
+      setPostFormat('post')
       
       // Auto-hide success message after 5 seconds
       setTimeout(() => {
@@ -717,7 +728,9 @@ export default function ContentSuitePage({ params }: PageProps) {
   }
 
   // Convert connected accounts to Platform[] format for modal
-  const availablePlatforms: Platform[] = connectedAccounts.map(acc => {
+  const availablePlatforms: Platform[] = connectedAccounts
+    .filter(acc => postFormat !== 'story' || platformSupportsStories(acc.platform))
+    .map(acc => {
     // Extract just the platform name (remove "Account" suffix if present)
     let platformName = acc.name || ''
     if (platformName.toLowerCase().endsWith(' account')) {
@@ -747,6 +760,8 @@ export default function ContentSuitePage({ params }: PageProps) {
         setSelectedProjectId={setSelectedProjectId}
         handleSendToScheduler={handleSendToScheduler}
         isSendingToScheduler={isSendingToScheduler}
+        postFormat={postFormat}
+        setPostFormat={setPostFormat}
         addingToProject={addingToProject}
         setAddingToProject={setAddingToProject}
         showNewProjectForm={showNewProjectForm}
@@ -789,6 +804,8 @@ interface ContentSuiteContentProps {
   setSelectedProjectId: (projectId: string | null) => void
   handleSendToScheduler: (selectedCaption: string, uploadedImages: { preview: string; id: string; file?: File; blobUrl?: string }[]) => Promise<boolean>
   isSendingToScheduler: boolean
+  postFormat: PostFormat
+  setPostFormat: (format: PostFormat) => void
   addingToProject: string | null
   setAddingToProject: (projectId: string | null) => void
   showNewProjectForm: boolean
@@ -833,6 +850,8 @@ function ContentSuiteContent({
   setSelectedProjectId,
   handleSendToScheduler,
   isSendingToScheduler,
+  postFormat,
+  setPostFormat,
   addingToProject,
   setAddingToProject,
   showNewProjectForm,
@@ -1072,6 +1091,15 @@ function ContentSuiteContent({
   const handleScheduleFromModal = async (date: string, time: string, platform: Platform) => {
     // No images = a text-only post (e.g. copy + an article link); some platforms need media
     const isTextOnly = !uploadedImages || uploadedImages.length === 0
+    const isStoryDraft = postFormat === 'story'
+    if (isStoryDraft && isTextOnly) {
+      alert('Add a photo or video for this Story')
+      return
+    }
+    if (isStoryDraft && !platformSupportsStories(platform.type)) {
+      alert(`Stories can only be posted to Instagram and Facebook, not ${platform.name}.`)
+      return
+    }
     if (isTextOnly && ['instagram', 'tiktok', 'youtube'].includes(String(platform.type).toLowerCase())) {
       alert(`${platform.name} posts need a photo or video. Upload one first, or post this to Facebook, LinkedIn or X.`)
       return
@@ -1081,7 +1109,7 @@ function ContentSuiteContent({
       ? captions.find(cap => cap.id === selectedCaptions[0])?.text
       : ''
 
-    if (!selectedCaption || selectedCaption.trim() === '') {
+    if (!isStoryDraft && (!selectedCaption || selectedCaption.trim() === '')) {
       alert('Please provide a caption for your post')
       return
     }
@@ -1190,9 +1218,10 @@ function ContentSuiteContent({
       const scheduledPostData = {
         client_id: clientId,
         project_id: selectedProjectId,
-        caption: selectedCaption,
+        caption: selectedCaption || '',
         image_url: imageUrl,
         media_urls: allMediaUrls.length > 1 ? allMediaUrls : null,
+        ...(isStoryDraft && { post_format: 'story' }),
         scheduled_date: date,
         scheduled_time: scheduledTime,
         post_notes: '',
@@ -1234,7 +1263,7 @@ function ContentSuiteContent({
         },
         body: JSON.stringify({
           postId: calendarPostId,
-          caption: selectedCaption,
+          caption: selectedCaption || '',
           lateMediaUrl: lateMediaUrl,
           scheduledDateTime: scheduledDateTimeStr,
           selectedAccounts: [selectedAccount],
@@ -2915,6 +2944,8 @@ function ContentSuiteContent({
                 clientLogo={client?.logo_url}
                 handleSendToScheduler={sendToScheduler}
                 isSendingToScheduler={isSendingToScheduler || updatingPost}
+                postFormat={postFormat}
+                onPostFormatChange={setPostFormat}
                 isEditing={isEditing}
                 updatingPost={updatingPost}
                 onCustomCaptionChange={handleCustomCaptionChange}

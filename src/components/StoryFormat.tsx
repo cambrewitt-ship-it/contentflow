@@ -9,13 +9,16 @@ import type { PostFormat } from '@/lib/postFormat';
 
 // UI for calendar posts marked as Stories (see src/lib/postFormat.ts).
 
-/** Small "Story" pill for calendar cards and modal headers. */
-export function StoryBadge({ size = 'sm' }: { size?: 'xs' | 'sm' }) {
+/** Left edge that marks a Story card in every calendar view. */
+export const STORY_CARD_EDGE = 'border-l-4 !border-l-sky-500';
+
+/** "Story" pill for calendar cards and modal headers. `solid` is the loud version used on cards. */
+export function StoryBadge({ size = 'sm', solid = false }: { size?: 'xs' | 'sm'; solid?: boolean }) {
   return (
     <span
-      className={`inline-flex items-center gap-0.5 rounded-full bg-sky-100 text-sky-800 font-semibold flex-shrink-0 ${
-        size === 'xs' ? 'px-1.5 py-px text-[9px]' : 'px-2 py-0.5 text-[10px]'
-      }`}
+      className={`inline-flex items-center gap-0.5 rounded-full font-semibold uppercase tracking-wide flex-shrink-0 ${
+        solid ? 'bg-sky-600 text-white' : 'bg-sky-100 text-sky-800'
+      } ${size === 'xs' ? 'px-1.5 py-px text-[9px]' : 'px-2 py-0.5 text-[10px]'}`}
       title="Posts as a Story (Instagram / Facebook)"
     >
       <CircleDashed className={size === 'xs' ? 'w-2.5 h-2.5' : 'w-3 h-3'} />

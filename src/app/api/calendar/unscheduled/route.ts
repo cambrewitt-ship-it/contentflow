@@ -4,6 +4,7 @@ import logger from '@/lib/logger';
 import { createSupabaseWithToken, createSupabaseAdmin } from '@/lib/supabaseServer';
 import { uuidSchema } from '@/lib/validators';
 import { markOnboardingStep } from '@/lib/onboardingHelpers';
+import { POST_FORMATS, isMissingPostFormatColumn, normalizePostFormat } from '@/lib/postFormat';
 
 const booleanStringSchema = z
   .union([z.literal('true'), z.literal('false')])
@@ -37,6 +38,7 @@ const createUnscheduledSchema = z
     image_url: z.string().url().nullable().optional(),
     media_urls: z.array(z.string().url()).max(20).nullable().optional(),
     post_notes: z.string().max(5000).nullable().optional(),
+    post_format: z.enum(POST_FORMATS).optional(),
   })
   .passthrough();
 
@@ -238,14 +240,24 @@ export async function POST(request: Request) {
     
     // Insert the post WITHOUT .select() to avoid RLS/trigger delays
     // This is much faster as it doesn't need to return data
+    // post_format is only stored for Stories (migration 042), so feed posts save before it's run
+    const { post_format: requestedFormat, ...rowData } = postData;
+    const postFormat = normalizePostFormat(requestedFormat);
     const { error } = await adminSupabase
       .from('calendar_unscheduled_posts')
       .insert({
         id: postId,
-        ...postData,
+        ...rowData,
+        ...(postFormat === 'story' && { post_format: postFormat }),
         created_at: now,
       });
     
+    if (postFormat === 'story' && isMissingPostFormatColumn(error)) {
+      return NextResponse.json(
+        { error: 'Story drafts need migrations/042-story-drafts.sql to be run in Supabase' },
+        { status: 503 }
+      );
+    }
     if (error) throw error;
 
     // Mark onboarding: first post created (fire-and-forget)
@@ -262,6 +274,7 @@ export async function POST(request: Request) {
         image_url: postData.image_url || null,
         media_urls: postData.media_urls ?? null,
         post_notes: postData.post_notes || null,
+        post_format: postFormat,
         created_at: now,
       }
     });

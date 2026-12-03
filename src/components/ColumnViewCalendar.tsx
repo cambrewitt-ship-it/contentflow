@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useMemo, forwardRef, useImperativeH
 import { Calendar, Clock, ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Trash2, Loader2, MessageCircle, Copy, Pencil, Check, Minus, X, Tag, FileText, CalendarDays, Sparkles, GripVertical } from 'lucide-react';
 import { CarouselMedia } from '@/components/CarouselMedia';
 import { PlatformBadges } from '@/components/PlatformBadges';
-import { StoryBadge } from '@/components/StoryFormat';
+import { STORY_CARD_EDGE, StoryBadge } from '@/components/StoryFormat';
 import { isStory } from '@/lib/postFormat';
 import { PublishStatusBadge } from '@/components/PublishStatusBadge';
 import { isVideoUrl } from '@/lib/videoUtils';
@@ -715,7 +715,7 @@ function SortablePostCard({
         isNativeDragOver ? 'border-blue-400 bg-blue-50 ring-2 ring-blue-300' : 'border-gray-200/90'
       } ${isDragging ? 'opacity-50 scale-105' : ''} ${isEditingTime ? 'opacity-50 bg-blue-50 border-blue-300' : ''} ${
         isDeleting ? 'opacity-50 cursor-not-allowed pointer-events-none' : 'cursor-pointer active:cursor-grabbing'
-      } ${isSelected ? 'border-blue-400 bg-blue-50 ring-2 ring-blue-200' : ''}`}
+      } ${isSelected ? 'border-blue-400 bg-blue-50 ring-2 ring-blue-200' : ''} ${isStory(post) ? STORY_CARD_EDGE : ''}`}
     >
       {/* Scheduled/posted-to platforms + when */}
       <PublishStatusBadge post={post} />
@@ -727,7 +727,7 @@ function SortablePostCard({
             {post.scheduled_date ? `:: ${formatDate(post.scheduled_date)}` : ''}
           </span>
           <PlatformBadges platforms={post.target_platforms} size={18} />
-          {isStory(post) && <StoryBadge size="xs" />}
+          {isStory(post) && <StoryBadge size="xs" solid />}
           {post.source === 'autopilot' && (
             <span
               className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-gradient-ai text-white text-[9px] font-semibold leading-none"
@@ -887,7 +887,7 @@ function SortablePostCard({
         ) : (
           <div className="group relative">
             <p className="text-xs leading-[1.125rem] text-gray-700 whitespace-pre-wrap pr-6">
-              {post.caption || 'No caption'}
+              {post.caption || (isStory(post) ? 'Story — no caption needed' : 'No caption')}
             </p>
             {onUpdateCaption && (
               <button
