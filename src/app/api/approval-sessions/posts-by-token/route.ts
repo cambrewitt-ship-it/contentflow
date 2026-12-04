@@ -1,6 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import logger from '@/lib/logger';
+import { mentionsToPlainText } from '@/lib/mentions';
+
+interface ApprovalThreadComment {
+  id: string;
+  author_name: string;
+  author_type: string;
+  content: string;
+  created_at: string;
+  parent_comment_id: string | null;
+}
 
 interface ApprovalBoardPost {
   id: string;
@@ -19,6 +29,8 @@ interface ApprovalBoardPost {
     client_comments?: string;
     created_at: string;
   };
+  // The post's whole comment thread — the same one the calendar and portal show
+  comments?: ApprovalThreadComment[];
 }
 
 interface WeekData {
@@ -217,6 +229,36 @@ export async function GET(request: NextRequest) {
         };
       }),
     ];
+
+    // Every comment on these posts, wherever it was left (calendar, portal, earlier links)
+    const commentKey = (postType: string, id: string) =>
+      `${postType === 'planner_scheduled' ? 'calendar_scheduled' : postType}:${id}`;
+    const commentsByPost: Record<string, ApprovalThreadComment[]> = {};
+    const allIds = allPosts.map(p => p.id);
+    if (allIds.length > 0) {
+      const { data: threadRows, error: threadError } = await supabase
+        .from('post_comments')
+        .select('id, post_id, post_type, author_name, author_type, content, created_at, parent_comment_id')
+        .in('post_id', allIds)
+        .order('created_at', { ascending: true });
+      if (threadError) {
+        logger.error('❌ Error fetching post comments for approval link:', threadError);
+      }
+      for (const row of threadRows || []) {
+        const key = `${row.post_type}:${row.post_id}`;
+        (commentsByPost[key] ||= []).push({
+          id: row.id,
+          author_name: row.author_name,
+          author_type: row.author_type,
+          content: mentionsToPlainText(row.content ?? ''),
+          created_at: row.created_at,
+          parent_comment_id: row.parent_comment_id ?? null,
+        });
+      }
+    }
+    for (const post of allPosts) {
+      post.comments = commentsByPost[commentKey(post.post_type, post.id)] ?? [];
+    }
 
     // Group posts by week
     const getStartOfWeek = (date: Date) => {

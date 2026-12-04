@@ -16,6 +16,65 @@ interface WeekData {
   posts: any[];
 }
 
+interface ApprovalThreadComment {
+  id: string;
+  author_name: string;
+  author_type: string;
+  content: string;
+  created_at: string;
+  parent_comment_id: string | null;
+}
+
+function formatCommentTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+}
+
+// The post's full comment history (calendar, portal and earlier approval links), so
+// "see last comment" always has something to point at.
+function ApprovalCommentThread({
+  comments,
+  fallback,
+}: {
+  comments: ApprovalThreadComment[];
+  fallback: string | null;
+}) {
+  // Replies sit under the comment they answer
+  const ids = new Set(comments.map(c => c.id));
+  const roots = comments.filter(c => !c.parent_comment_id || !ids.has(c.parent_comment_id));
+  const threaded = roots.flatMap(r => [r, ...comments.filter(c => c.parent_comment_id === r.id && c !== r)]);
+  const list: ApprovalThreadComment[] =
+    comments.length > 0
+      ? threaded
+      : fallback?.trim()
+        ? [{ id: 'fallback', author_name: 'Your comment', author_type: 'portal_party', content: fallback, created_at: '', parent_comment_id: null }]
+        : [];
+  if (list.length === 0) return null;
+  return (
+    <div className="mb-3">
+      <p className="block text-xs font-medium text-gray-700 mb-1">
+        Comments ({list.length})
+      </p>
+      <div className="max-h-56 overflow-y-auto space-y-1.5 rounded border border-gray-200 bg-gray-50 p-2">
+        {list.map(c => (
+          <div key={c.id} className={`text-xs ${c.parent_comment_id ? 'ml-4 border-l-2 border-gray-200 pl-2' : ''}`}>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className={`font-medium ${c.author_type === 'agency' ? 'text-blue-700' : 'text-gray-900'}`}>
+                {c.author_name}
+              </span>
+              {c.created_at && (
+                <span className="text-[10px] text-gray-400 shrink-0">{formatCommentTime(c.created_at)}</span>
+              )}
+            </div>
+            <p className="text-gray-700 whitespace-pre-wrap break-words">{c.content}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function isVideoUrl(url?: string | null): boolean {
   if (!url) return false;
   const lower = url.toLowerCase().split("?")[0];
@@ -529,6 +588,12 @@ export default function PublicApprovalPage() {
                             </div>
                           </div>
 
+                          {/* Every comment on this post, wherever it was left */}
+                          <ApprovalCommentThread
+                            comments={post.comments ?? []}
+                            fallback={post.approval?.client_comments ?? null}
+                          />
+
                           {/* Comment Input - Moved to be right after approval buttons */}
                           <div className="mb-3">
                             <label className="block text-xs font-medium text-gray-700 mb-1">
@@ -689,12 +754,6 @@ export default function PublicApprovalPage() {
                             </div>
                           </div>
 
-                          {/* Client Comments */}
-                          {post.approval?.client_comments && (
-                            <div className="mt-2 p-2 bg-gray-50 rounded text-xs">
-                              <span className="font-medium">Your comment:</span> {post.approval.client_comments}
-                            </div>
-                          )}
                         </div>
                       );
                     })}

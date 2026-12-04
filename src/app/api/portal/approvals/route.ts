@@ -3,6 +3,8 @@ import { createClient } from '@supabase/supabase-js';
 import logger from '@/lib/logger';
 import { getPortalMember } from '@/lib/portalMembers';
 import { getRequestAppUrl } from '@/lib/requestAppUrl';
+import { recordFeedbackComment } from '@/lib/postComments';
+import { mentionsToPlainText } from '@/lib/mentions';
 import { approvalKindFromStatus, notifyApprovalWatchersAfterResponse } from '@/lib/approvalWatchers';
 
 const supabase = createClient(
@@ -171,7 +173,7 @@ export async function POST(request: NextRequest) {
     // Validate portal token
     const { data: client, error: clientError } = await supabase
       .from('clients')
-      .select('id')
+      .select('id, name')
       .eq('portal_token', token)
       .single();
 
@@ -245,6 +247,9 @@ export async function POST(request: NextRequest) {
       .eq('id', post_id)
       .single();
 
+    // The post keeps a plain-text copy; the comment thread keeps @mentions (below)
+    const plainFeedback = typeof client_comments === 'string' ? mentionsToPlainText(client_comments) : client_comments;
+
     const statusUpdate: any = {
       approval_status,
       updated_at: new Date().toISOString(),
@@ -252,13 +257,13 @@ export async function POST(request: NextRequest) {
 
     if (approval_status === 'needs_attention') {
       statusUpdate.needs_attention = true;
-      statusUpdate.client_feedback = client_comments;
+      statusUpdate.client_feedback = plainFeedback;
     } else if (approval_status === 'pending') {
       statusUpdate.needs_attention = false;
       statusUpdate.client_feedback = null;
     } else {
       statusUpdate.needs_attention = false;
-      statusUpdate.client_feedback = client_comments || null;
+      statusUpdate.client_feedback = plainFeedback || null;
     }
 
     const { error: statusUpdateError } = await supabase
@@ -289,13 +294,36 @@ export async function POST(request: NextRequest) {
       });
     if (historyError) logger.warn('Failed to write approval history', historyError);
 
-    // Email the calendar's "Notify by email" list (after the response)
     const kind = approvalKindFromStatus(approval_status);
     const feedback = typeof client_comments === 'string' ? client_comments.trim() : '';
+    const member = await getPortalMember(request, client.id).catch(() => null);
+
+    // Written feedback also goes on the post's comment thread (client_feedback above is a
+    // single value that later status changes overwrite or clear).
+    if (feedback) {
+      const commentId = await recordFeedbackComment({
+        clientId: client.id,
+        postId: post_id,
+        postType: post_type === 'planner_scheduled' ? 'calendar_scheduled' : 'scheduled',
+        content: feedback,
+        authorName: member?.name ?? client.name ?? 'Client',
+        authorType: 'portal_party',
+        memberId: member?.id ?? null,
+        partyId: member?.party_id ?? null,
+        notifyAppUrl: getRequestAppUrl(request),
+      });
+      if (!commentId) {
+        return NextResponse.json(
+          { success: false, error: 'Your decision was saved, but the comment could not be. Please try sending it again.' },
+          { status: 500 }
+        );
+      }
+    }
+
+    // Email the calendar's "Notify by email" list (after the response)
     const statusChanged = currentPost?.approval_status !== approval_status;
-    const feedbackChanged = !!feedback && feedback !== (currentPost?.client_feedback ?? '').trim();
+    const feedbackChanged = !!feedback && mentionsToPlainText(feedback) !== (currentPost?.client_feedback ?? '').trim();
     if (kind && (statusChanged || feedbackChanged)) {
-      const member = await getPortalMember(request, client.id).catch(() => null);
       notifyApprovalWatchersAfterResponse({
         clientId: client.id,
         postId: post_id,

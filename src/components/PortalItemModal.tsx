@@ -835,7 +835,9 @@ export function PortalItemModal({ item, portalToken, party, onClose, onActioned,
           post_id: postId,
           post_type: "planner_scheduled",
           approval_status: "needs_attention",
-          client_comments: feedback,
+          // Encoded so @mentions in the feedback still notify; the server also saves it
+          // on the comment thread (signed in or not).
+          client_comments: composer.payload().content.trim() || feedback,
         }),
       });
       const data = await res.json();
@@ -843,8 +845,8 @@ export function PortalItemModal({ item, portalToken, party, onClose, onActioned,
         setActionError(data.error ?? "Failed to submit");
         return;
       }
-      // Also leave the feedback in the comment thread so the agency sees it there.
-      await handlePostComment();
+      composer.reset();
+      fetchComments();
       setStatusOverride("needs_attention");
       onApprovalStatusChange?.(postId, "needs_attention");
       setActionDone("Improve requested");

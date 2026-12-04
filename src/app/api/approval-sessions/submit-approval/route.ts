@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import logger from '@/lib/logger';
 import { commentPostTypeFor, type ApprovalPostType } from '@/lib/approvalSessions';
 import { getRequestAppUrl } from '@/lib/requestAppUrl';
+import { recordFeedbackComment } from '@/lib/postComments';
 import { approvalKindFromStatus, notifyApprovalWatchersAfterResponse } from '@/lib/approvalWatchers';
 
 const supabase = createClient(
@@ -212,24 +213,24 @@ export async function POST(request: NextRequest) {
       if (historyError) logger.warn('Failed to write approval history', historyError);
     }
 
-    // Write client_comments into the post_comments thread so they appear in the portal modal
-    if (client_comments && client_comments.trim()) {
-      const commentPostType = commentPostTypeFor(post_type as ApprovalPostType);
-
-      const clientName =
-        (session as any).clients?.name ?? 'Client';
-
-      await supabase
-        .from('post_comments')
-        .insert({
-          post_id,
-          post_type: commentPostType,
-          party_id: null,
-          user_id: null,
-          author_name: clientName,
-          author_type: 'portal_party',
-          content: client_comments.trim(),
-        });
+    // Save the comment on the post's thread — the one place the calendar, the portal and
+    // approval links all read — so it never disappears when the status is changed later.
+    if (client_comments && typeof client_comments === 'string' && client_comments.trim()) {
+      const clientName = (session as any).clients?.name ?? 'Client';
+      const commentId = await recordFeedbackComment({
+        clientId: session.client_id,
+        postId: post_id,
+        postType: commentPostTypeFor(post_type as ApprovalPostType),
+        content: client_comments,
+        authorName: clientName,
+        authorType: 'portal_party',
+      });
+      if (!commentId) {
+        return NextResponse.json(
+          { error: 'Your decision was saved, but the comment could not be. Please try sending it again.' },
+          { status: 500 }
+        );
+      }
     }
 
     // Email the calendar's "Notify by email" list (after the response). The comment
