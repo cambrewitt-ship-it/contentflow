@@ -203,6 +203,11 @@ the whole codebase (and Vercel env vars).
   the change is never emailed. Emails list the connected account names (live from Zernio `listAccounts`; the
   post's platforms when set, else all connected). The portal "Improve" comment that echoes the status feedback is skipped (one email).
   Any new route that changes approval status should call it too.
+- Post comments live in one place: `post_comments` (keyed by `post_id` + `post_type`: `calendar_scheduled` /
+  `scheduled` / `portal_upload`), read by the calendar modal, the portal modal and the approval link page
+  (`posts-by-token` returns each post's thread). Written approval feedback must go there via
+  `recordFeedbackComment` (`src/lib/postComments.ts`) — `client_feedback` and `post_approvals.client_comments`
+  are single values that later status changes overwrite, so feedback saved only there goes missing.
 - Footer "Stop these emails" → public `/api/approval-watchers/unsubscribe` (token; in the middleware's public list).
 
 ## Marketing pages (home, /features, /social-preview)
