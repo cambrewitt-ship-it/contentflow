@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { agencyActor, updatePostRow } from '@/lib/postHistory';
 import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import logger from '@/lib/logger';
@@ -66,16 +67,13 @@ export async function PATCH(
     const now = new Date().toISOString();
     const isClearing = approval_status === 'pending';
 
-    const { error: updateError } = await supabaseAdmin
-      .from(postTable)
-      .update({
-        approval_status,
-        needs_attention: approval_status === 'needs_attention',
-        // Clearing wipes the client's feedback along with the status.
-        ...(isClearing ? { client_feedback: null } : {}),
-        updated_at: now,
-      })
-      .eq('id', postId);
+    const { error: updateError } = await updatePostRow(supabaseAdmin, postTable, postId, {
+      approval_status,
+      needs_attention: approval_status === 'needs_attention',
+      // Clearing wipes the client's feedback along with the status.
+      ...(isClearing ? { client_feedback: null } : {}),
+      updated_at: now,
+    }, await agencyActor(user, 'calendar'));
 
     if (updateError) {
       logger.error('Failed to update approval status:', updateError);

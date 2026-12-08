@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { updatePostRow } from '@/lib/postHistory';
 import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import logger from '@/lib/logger';
@@ -147,14 +148,11 @@ export async function POST(request: NextRequest) {
     }
 
     if (mirroredStatus) {
-      await supabase
-        .from(postTable)
-        .update({
-          approval_status: mirroredStatus,
-          needs_attention: mirroredStatus === 'needs_attention',
-          updated_at: now,
-        })
-        .eq('id', post_id);
+      await updatePostRow(supabase, postTable, post_id, {
+        approval_status: mirroredStatus,
+        needs_attention: mirroredStatus === 'needs_attention',
+        updated_at: now,
+      }, { type: 'portal', name: party?.name ?? null, source: 'approval_pipeline' });
 
       logger.debug('Mirrored pipeline status to post', {
         postId: post_id.substring(0, 8) + '...',

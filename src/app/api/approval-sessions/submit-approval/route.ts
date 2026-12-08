@@ -5,6 +5,7 @@ import { commentPostTypeFor, type ApprovalPostType } from '@/lib/approvalSession
 import { getRequestAppUrl } from '@/lib/requestAppUrl';
 import { recordFeedbackComment } from '@/lib/postComments';
 import { approvalKindFromStatus, notifyApprovalWatchersAfterResponse } from '@/lib/approvalWatchers';
+import { syncZernioCaptionAfterResponse, updateCalendarPost, type PostActor } from '@/lib/postHistory';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -97,6 +98,17 @@ export async function POST(request: NextRequest) {
     }
 
     const isPost = post_type !== 'portal_upload';
+    const isCalendarPost = post_type === 'planner_scheduled';
+    const linkClientName = (session as any).clients?.name ?? null;
+    const reviewerName = typeof body.reviewer_name === 'string' && body.reviewer_name.trim()
+      ? body.reviewer_name.trim().slice(0, 120)
+      : null;
+    const actor: PostActor = {
+      type: 'approval_link',
+      name: reviewerName ? `${reviewerName}${linkClientName ? ` · ${linkClientName}` : ''}` : linkClientName,
+      source: 'approval_link',
+    };
+    let captionEdited = false;
     let previousStatus: { approval_status: string | null; client_feedback: string | null } | null = null;
 
     // Look up the post in the right table
@@ -127,7 +139,7 @@ export async function POST(request: NextRequest) {
       const tableName = post_type === 'planner_scheduled' ? 'calendar_scheduled_posts' : 'scheduled_posts';
       const { data: postRecord, error: postError } = await supabase
         .from(tableName)
-        .select('id, client_id, approval_status, client_feedback')
+        .select('*')
         .eq('id', post_id)
         .single();
 
@@ -140,6 +152,24 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Post does not belong to this approval session' }, { status: 403 });
       }
 
+      // The client edited a caption that has changed since their page loaded it (e.g. the
+      // agency updated it): don't overwrite the newer copy without them seeing it
+      if (
+        edited_caption &&
+        edited_caption.trim() !== '' &&
+        typeof body.expected_caption === 'string' &&
+        (postRecord.caption ?? '').trim() !== body.expected_caption.trim()
+      ) {
+        return NextResponse.json(
+          {
+            error: 'This caption was updated after you opened this page. Please reload to see the latest version, then make your edit again.',
+            code: 'caption_changed',
+            currentCaption: postRecord.caption ?? '',
+          },
+          { status: 409 }
+        );
+      }
+
       previousStatus = {
         approval_status: postRecord.approval_status ?? null,
         client_feedback: postRecord.client_feedback ?? null,
@@ -147,10 +177,11 @@ export async function POST(request: NextRequest) {
 
       // Update post caption if client edited it
       if (edited_caption && edited_caption.trim() !== '') {
-        const { error: captionUpdateError } = await supabase
-          .from(tableName)
-          .update({ caption: edited_caption, updated_at: new Date().toISOString() })
-          .eq('id', post_id);
+        const captionUpdate = { caption: edited_caption, updated_at: new Date().toISOString() };
+        const { error: captionUpdateError } = isCalendarPost
+          ? await updateCalendarPost(supabase, post_id, captionUpdate, actor)
+          : await supabase.from(tableName).update(captionUpdate).eq('id', post_id);
+        captionEdited = !captionUpdateError;
 
         if (captionUpdateError) {
           logger.error('❌ Error updating caption:', captionUpdateError);
@@ -166,10 +197,9 @@ export async function POST(request: NextRequest) {
         client_feedback: client_comments || null,
       };
 
-      const { error: statusUpdateError } = await supabase
-        .from(tableName)
-        .update(statusUpdate)
-        .eq('id', post_id);
+      const { error: statusUpdateError } = isCalendarPost
+        ? await updateCalendarPost(supabase, post_id, statusUpdate, actor)
+        : await supabase.from(tableName).update(statusUpdate).eq('id', post_id);
 
       if (statusUpdateError) {
         logger.error('❌ Error updating post status:', statusUpdateError);
@@ -232,6 +262,9 @@ export async function POST(request: NextRequest) {
         );
       }
     }
+
+    // A caption already handed to Zernio must be updated there too
+    if (captionEdited && isCalendarPost) syncZernioCaptionAfterResponse(post_id, actor);
 
     // Email the calendar's "Notify by email" list (after the response). The comment
     // above is included in this email, not sent separately.

@@ -42,6 +42,7 @@ import {
 import { CaptionTextarea } from '@/components/caption-library/CaptionTextarea';
 import { PostResults } from "@/components/analytics/PostResults";
 import { PostComments } from "@/components/social-comments/PostComments";
+import { PostHistory } from "@/components/post-history/PostHistory";
 import { FirstCommentField } from "@/components/social-comments/FirstCommentField";
 import { accountFullName, platformName } from "@/lib/socialAccounts";
 
@@ -923,6 +924,13 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
                   <PipelineSteps steps={steps} />
                 ) : null}
               </div>
+
+              {/* Who changed what, and the copy that was sent to Zernio */}
+              <PostHistory
+                postId={post.id}
+                getAccessToken={getAccessToken}
+                refreshKey={`${post.caption}|${post.approval_status ?? ''}|${post.scheduled_date ?? ''}|${post.scheduled_time ?? ''}|${post.late_post_id ?? ''}`}
+              />
 
               {/* Comments */}
               <div className="border-t border-gray-100 pt-4 space-y-4">

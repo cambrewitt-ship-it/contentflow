@@ -151,6 +151,23 @@ export default function PublicApprovalPage() {
   const [socialPreviewEnabled, setSocialPreviewEnabled] = useState<Set<string>>(new Set());
   const previewDefaultsApplied = useRef(false);
   const [carouselIndexes, setCarouselIndexes] = useState<{ [postKey: string]: number }>({});
+  // Who is reviewing: saved in the post history next to every change made here
+  const [reviewerName, setReviewerName] = useState('');
+  useEffect(() => {
+    try {
+      setReviewerName(window.localStorage.getItem('cf_reviewer_name') ?? '');
+    } catch {
+      // storage unavailable (private mode)
+    }
+  }, []);
+  const updateReviewerName = (value: string) => {
+    setReviewerName(value);
+    try {
+      window.localStorage.setItem('cf_reviewer_name', value);
+    } catch {
+      // ignore
+    }
+  };
 
   // Fetch approval data using the token
   const fetchApprovalData = useCallback(async () => {
@@ -276,6 +293,9 @@ export default function PublicApprovalPage() {
             approval_status: approvalStatus,
             client_comments: comments[postKey] || '',
             edited_caption: hasEditedCaption ? editedCaption : undefined,
+            // The caption this page loaded, so an edit can't overwrite a newer one
+            expected_caption: hasEditedCaption ? post.caption : undefined,
+            reviewer_name: reviewerName.trim() || undefined,
           }),
         });
 
@@ -410,6 +430,17 @@ export default function PublicApprovalPage() {
                 <p className="text-sm text-gray-600 mt-1">
                   {selectedCount} post(s) selected for approval
                 </p>
+                <label className="mt-3 flex flex-col gap-1 text-sm text-gray-700">
+                  <span className="font-medium">Your name</span>
+                  <input
+                    type="text"
+                    value={reviewerName}
+                    onChange={(e) => updateReviewerName(e.target.value)}
+                    placeholder="So the team knows who approved or edited"
+                    maxLength={120}
+                    className="w-64 max-w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-blue-500 focus:outline-none"
+                  />
+                </label>
               </div>
 
               <div className="flex gap-3">

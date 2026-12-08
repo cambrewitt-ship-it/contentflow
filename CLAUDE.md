@@ -210,6 +210,26 @@ the whole codebase (and Vercel env vars).
   are single values that later status changes overwrite, so feedback saved only there goes missing.
 - Footer "Stop these emails" → public `/api/approval-watchers/unsubscribe` (token; in the middleware's public list).
 
+## Post version history and "sent with this copy"
+
+- Every change to a calendar post (caption, media, date/time, status, platforms) is a row in `post_versions`
+  (migrations/042-post-version-history.sql, run by hand), written by the database trigger
+  `record_calendar_post_version`, so no code path can skip it. Captions carry `caption_version`.
+- **Who**: write calendar posts with `updateCalendarPost` / `updatePostRow` / `actorStamp` (`src/lib/postHistory.ts`)
+  and a `PostActor` (`agencyActor(user)`, or `{ type: 'portal' | 'approval_link', name }`). Writes without the stamp
+  show as "Unknown" in the history — any new route that changes a post should stamp it.
+- **What went out**: `/api/late/schedule-post` takes `expectedCaption` (the caption the browser loaded) and returns
+  409 `caption_changed` if the saved caption differs — never schedule from browser state alone. On success it saves
+  `sent_caption`/`sent_caption_version`/`sent_at` and a `sent` history row. The approval link and portal send
+  `expected_caption` with caption edits for the same reason.
+- A caption change on a post Zernio already has goes to Zernio (`syncZernioCaptionAfterResponse`: `PUT /v1/posts/{id}`
+  for every Zernio post made from it, all platforms resent, Facebook caption rebuilt). Published posts can't be edited
+  that way, so `caption_changed_after_send` is set and the agency gets a `post_published_stale` notification; client-side
+  caption edits notify `post_edited` (both from the trigger, link `/calendar?post=<id>`, which opens the post).
+- UI: `PostHistory` (`src/components/post-history/`) in the calendar post modal — word diffs (`src/lib/textDiff.ts`),
+  "sent with version N" banner, compare any two versions. Live updates: the calendar polls `/api/calendar/changes`
+  (8s, plus on focus) and shows `LiveChangeToasts`; the portal polls `/api/portal/changes` (10s) and reloads its posts.
+
 ## Marketing pages (home, /features, /social-preview)
 
 - Cold traffic lands on `/social-preview/*`; the home page and `/features` pitch the product. All three render

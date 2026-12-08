@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { agencyActor, updatePostRow } from '@/lib/postHistory';
 import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import logger from '@/lib/logger';
@@ -117,13 +118,10 @@ export async function POST(
     const anyChanges = updatedSteps.some(s => s.status === 'changes_requested');
 
     if (allApproved || anyChanges) {
-      await supabaseAdmin
-        .from(postTable)
-        .update({
-          approval_status: allApproved ? 'approved' : 'needs_attention',
-          updated_at: now,
-        })
-        .eq('id', postId);
+      await updatePostRow(supabaseAdmin, postTable, postId, {
+        approval_status: allApproved ? 'approved' : 'needs_attention',
+        updated_at: now,
+      }, await agencyActor(user, 'approval_pipeline'));
     }
 
     // Notify the next pending step's party (fire-and-forget)

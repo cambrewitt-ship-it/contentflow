@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import logger from '@/lib/logger';
 import { getPortalMember } from '@/lib/portalMembers';
+import { syncZernioCaptionAfterResponse, updateCalendarPost, type PostActor } from '@/lib/postHistory';
 import { getRequestAppUrl } from '@/lib/requestAppUrl';
 import { recordFeedbackComment } from '@/lib/postComments';
 import { mentionsToPlainText } from '@/lib/mentions';
@@ -204,7 +205,7 @@ export async function POST(request: NextRequest) {
     if (post_type === 'planner_scheduled') {
       const { data: ownedPost } = await supabase
         .from('calendar_scheduled_posts')
-        .select('id')
+        .select('id, caption')
         .eq('id', post_id)
         .eq('client_id', client.id)
         .maybeSingle();
@@ -214,19 +215,40 @@ export async function POST(request: NextRequest) {
           { status: 404 }
         );
       }
+      // An edit made to a caption that changed since this page loaded it would overwrite
+      // the newer copy unseen
+      if (
+        edited_caption &&
+        edited_caption.trim() !== '' &&
+        typeof body.expected_caption === 'string' &&
+        (ownedPost.caption ?? '').trim() !== body.expected_caption.trim()
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'caption_changed',
+            error: 'This caption was updated after you opened it. The latest version is now showing — please check it and make your edit again.',
+            currentCaption: ownedPost.caption ?? '',
+          },
+          { status: 409 }
+        );
+      }
     }
+
+    const member = await getPortalMember(request, client.id).catch(() => null);
+    const isCalendarPost = post_type === 'planner_scheduled';
+    const actor: PostActor = { type: 'portal', name: member?.name ?? client.name ?? null, source: 'portal_approvals' };
+    let captionEdited = false;
 
     // Update post caption if client edited it
     if (edited_caption && edited_caption.trim() !== '') {
       const tableName = post_type === 'planner_scheduled' ? 'calendar_scheduled_posts' : 'scheduled_posts';
+      const captionUpdate = { caption: edited_caption, updated_at: new Date().toISOString() };
 
-      const { error: captionUpdateError } = await supabase
-        .from(tableName)
-        .update({
-          caption: edited_caption,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', post_id);
+      const { error: captionUpdateError } = isCalendarPost
+        ? await updateCalendarPost(supabase, post_id, captionUpdate, actor)
+        : await supabase.from(tableName).update(captionUpdate).eq('id', post_id);
+      captionEdited = !captionUpdateError;
 
       if (captionUpdateError) {
         logger.error('❌ Error updating caption:', captionUpdateError);
@@ -266,10 +288,9 @@ export async function POST(request: NextRequest) {
       statusUpdate.client_feedback = plainFeedback || null;
     }
 
-    const { error: statusUpdateError } = await supabase
-      .from(tableName)
-      .update(statusUpdate)
-      .eq('id', post_id);
+    const { error: statusUpdateError } = isCalendarPost
+      ? await updateCalendarPost(supabase, post_id, statusUpdate, actor)
+      : await supabase.from(tableName).update(statusUpdate).eq('id', post_id);
 
     if (statusUpdateError) {
       logger.error('❌ Error updating post status:', statusUpdateError);
@@ -296,7 +317,8 @@ export async function POST(request: NextRequest) {
 
     const kind = approvalKindFromStatus(approval_status);
     const feedback = typeof client_comments === 'string' ? client_comments.trim() : '';
-    const member = await getPortalMember(request, client.id).catch(() => null);
+    // A caption already handed to Zernio must be updated there too
+    if (captionEdited && isCalendarPost) syncZernioCaptionAfterResponse(post_id, actor);
 
     // Written feedback also goes on the post's comment thread (client_feedback above is a
     // single value that later status changes overwrite or clear).

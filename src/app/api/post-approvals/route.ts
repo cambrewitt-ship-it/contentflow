@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { agencyActor, syncZernioCaptionAfterResponse, updatePostRow } from '@/lib/postHistory';
 import logger from '@/lib/logger';
 import { requireAuth } from '@/lib/authHelpers';
 
@@ -142,15 +143,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const postActor = await agencyActor(user, 'post_approvals');
+
     // Update post caption if client edited it
     if (edited_caption && edited_caption.trim() !== '') {
-      const { error: captionUpdateError } = await supabase
-        .from(tableName)
-        .update({ 
-          caption: edited_caption,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', post_id);
+      const { error: captionUpdateError } = await updatePostRow(supabase, tableName, post_id, {
+        caption: edited_caption,
+        updated_at: new Date().toISOString(),
+      }, postActor);
+      if (!captionUpdateError && tableName === 'calendar_scheduled_posts') syncZernioCaptionAfterResponse(post_id, postActor);
 
       if (captionUpdateError) {
         logger.error('❌ Error updating caption:', captionUpdateError);

@@ -6,6 +6,14 @@ import { markOnboardingStep } from '@/lib/onboardingHelpers';
 import { toLateMediaItem, LateUploadError, isVideoMediaUrl } from '@/lib/lateMedia';
 import { zonedLocalToUtcMs } from '@/lib/lateReschedule';
 import { withFacebookCaptions } from '@/lib/captionLibraryServer';
+import {
+  actorLabel,
+  agencyActor,
+  isMissingSchema,
+  latestCaptionChange,
+  recordPostEvent,
+  updateCalendarPost,
+} from '@/lib/postHistory';
 
 // Carousel posts re-host each extra photo on LATE before scheduling
 export const maxDuration = 300;
@@ -38,7 +46,10 @@ export async function POST(request: NextRequest) {
       mediaType,
       scheduledDateTime, 
       selectedAccounts,
-      clientId 
+      clientId,
+      // The caption as the browser last loaded it from the database. When it no longer
+      // matches, someone changed the post since: refuse rather than send stale copy.
+      expectedCaption,
     } = body;
 
     // Check for required fields. lateMediaUrl is optional: text-only posts (e.g. copy + an
@@ -96,7 +107,7 @@ export async function POST(request: NextRequest) {
 
     const { data: scheduledPost, error: scheduledPostError } = await supabase
       .from('calendar_scheduled_posts')
-      .select('id, client_id, media_urls')
+      .select('*')
       .eq('id', postId)
       .single();
 
@@ -119,6 +130,36 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'Forbidden' },
         { status: 403 }
+      );
+    }
+
+    const actor = await agencyActor(user, 'calendar_schedule');
+    const savedCaption: string = typeof scheduledPost.caption === 'string' ? scheduledPost.caption : '';
+
+    // Never send copy the browser loaded before someone else changed it
+    if (typeof expectedCaption === 'string' && savedCaption.trim() !== expectedCaption.trim()) {
+      const change = await latestCaptionChange(postId);
+      const changedBy = change ? actorLabel(change.actor_type, change.actor_name) : 'Someone';
+      await recordPostEvent({
+        postId,
+        clientId,
+        event: 'send_blocked',
+        actor,
+        caption: caption,
+        previousCaption: savedCaption,
+        captionVersion: (scheduledPost.caption_version as number | undefined) ?? null,
+        note: `Not sent: the caption had been changed by ${changedBy} since the calendar loaded it.`,
+      });
+      return NextResponse.json(
+        {
+          error: `Not posted: ${changedBy} changed this caption${change ? ` at ${change.created_at}` : ''} after your calendar loaded it. Check the latest copy and post again.`,
+          code: 'caption_changed',
+          currentCaption: savedCaption,
+          captionVersion: scheduledPost.caption_version ?? null,
+          changedBy,
+          changedAt: change?.created_at ?? null,
+        },
+        { status: 409 }
       );
     }
 
@@ -279,6 +320,45 @@ export async function POST(request: NextRequest) {
     
     if (updateError) {
       logger.error('Database update error:', updateError);
+    }
+
+    // Record exactly what was handed to Zernio. If the calendar sent an edit that wasn't
+    // saved yet, save it first so the calendar shows what actually went out.
+    try {
+      if (finalContent !== savedCaption.trim()) {
+        const { error: captionError } = await updateCalendarPost(supabase, postId, { caption: finalContent }, actor);
+        if (captionError) logger.error('Failed to save sent caption to the post:', captionError);
+      }
+      const { data: versionRow } = await supabase
+        .from('calendar_scheduled_posts')
+        .select('caption_version')
+        .eq('id', postId)
+        .maybeSingle();
+      const sentVersion = (versionRow as { caption_version?: number } | null)?.caption_version ?? null;
+      const { error: sentError } = await supabase
+        .from('calendar_scheduled_posts')
+        .update({
+          sent_caption: finalContent,
+          sent_caption_version: sentVersion,
+          sent_at: new Date().toISOString(),
+          sent_by_name: actor.name ?? null,
+        })
+        .eq('id', postId);
+      if (sentError && !isMissingSchema(sentError)) logger.error('Failed to record sent caption:', sentError);
+      await recordPostEvent({
+        postId,
+        clientId,
+        event: 'sent',
+        actor,
+        caption: finalContent,
+        captionVersion: sentVersion,
+        note: `${isPastDue ? 'Posted now' : `Scheduled for ${localDateTime}`} to ${selectedAccounts
+          .map((a: { platform: string; username?: string; displayName?: string }) => a.displayName || a.username || a.platform)
+          .join(', ')}`,
+        snapshot: { late_post_id: latePostId, platforms: selectedAccounts.map((a: { platform: string }) => a.platform) },
+      });
+    } catch (historyError) {
+      logger.error('Failed to record send in post history:', historyError);
     }
     
     // Get the post data from calendar_scheduled_posts to preserve image_url

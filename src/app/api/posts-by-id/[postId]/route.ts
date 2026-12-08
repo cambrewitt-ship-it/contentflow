@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { actorStamp, agencyActor, isMissingSchema, syncZernioCaptionAfterResponse } from '@/lib/postHistory';
 import { PostValidator, PostData } from '../../../../lib/postValidation';
 import { handleApiError, handleDatabaseError, ApiErrors } from '../../../../lib/apiErrorHandler';
 import { validateApiRequest } from '../../../../lib/validationMiddleware';
@@ -402,14 +403,25 @@ export async function PUT(
       }
     }
 
-    // Update the post in the appropriate table
-    const { data: updatedPost, error: updateError } = await supabase
-      .from(tableName)
-      .update(updateData)
-      .eq('id', postId)
-      .eq('client_id', currentPost.client_id) // Double-check authorization
-      .select('*')
-      .single();
+    // Update the post in the appropriate table (calendar posts carry who made the change)
+    const actor = await agencyActor(user, 'post_editor');
+    const runUpdate = (values: Record<string, unknown>) =>
+      supabase
+        .from(tableName)
+        .update(values)
+        .eq('id', postId)
+        .eq('client_id', currentPost.client_id) // Double-check authorization
+        .select('*')
+        .single();
+    let { data: updatedPost, error: updateError } = await runUpdate(
+      tableName === 'calendar_scheduled_posts' ? { ...updateData, ...actorStamp(actor) } : updateData
+    );
+    if (updateError && tableName === 'calendar_scheduled_posts' && isMissingSchema(updateError)) {
+      ({ data: updatedPost, error: updateError } = await runUpdate(updateData));
+    }
+    if (!updateError && tableName === 'calendar_scheduled_posts' && caption !== undefined && caption !== currentPost.caption) {
+      syncZernioCaptionAfterResponse(postId!, actor);
+    }
 
     if (updateError) {
       return handleDatabaseError(

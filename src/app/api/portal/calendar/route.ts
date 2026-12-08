@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { syncZernioCaptionAfterResponse, updateCalendarPost, type PostActor } from '@/lib/postHistory';
 import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import logger from '@/lib/logger';
@@ -345,10 +346,10 @@ export async function PATCH(request: NextRequest) {
     if (normalizedTime !== undefined) updates.scheduled_time = normalizedTime;
     if (caption !== undefined) updates.caption = caption;
 
-    const { error: updateError } = await supabase
-      .from('calendar_scheduled_posts')
-      .update(updates)
-      .eq('id', postId);
+    const editor = await getPortalMember(request, clientId).catch(() => null);
+    const actor: PostActor = { type: 'portal', name: editor?.name ?? resolved.party?.name ?? null, source: 'portal_calendar' };
+    const { error: updateError } = await updateCalendarPost(supabase, postId, updates, actor);
+    if (!updateError && caption !== undefined) syncZernioCaptionAfterResponse(postId, actor);
 
     if (updateError) {
       logger.error('Error updating post date:', updateError);

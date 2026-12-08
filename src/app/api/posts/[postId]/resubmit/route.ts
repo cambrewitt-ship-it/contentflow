@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { agencyActor, updatePostRow } from '@/lib/postHistory';
 import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import logger from '@/lib/logger';
@@ -63,15 +64,12 @@ export async function POST(
 
     const now = new Date().toISOString();
 
-    const { error: updateError } = await supabaseAdmin
-      .from(postTable)
-      .update({
-        approval_status: 'pending',
-        needs_attention: false,
-        client_feedback: null,
-        updated_at: now,
-      })
-      .eq('id', postId);
+    const { error: updateError } = await updatePostRow(supabaseAdmin, postTable, postId, {
+      approval_status: 'pending',
+      needs_attention: false,
+      client_feedback: null,
+      updated_at: now,
+    }, await agencyActor(user, 'resubmit'));
 
     if (updateError) {
       logger.error('Failed to reset approval status:', updateError);

@@ -11,7 +11,9 @@ export type NotificationType =
   | 'analytics_insights'
   | 'monthly_report_ready'
   | 'feed_check_issues'
-  | 'comments_need_attention';
+  | 'comments_need_attention'
+  | 'post_edited'
+  | 'post_published_stale';
 
 export interface CreateNotificationParams {
   userId: string;

@@ -524,7 +524,8 @@ export default function PortalCalendarPage() {
     setViewMode('column');
   };
 
-  const fetchScheduledPosts = useCallback(async (retryCount = 0, forceRefresh = false) => {
+  // silent: a live-update refresh — no loading spinner
+  const fetchScheduledPosts = useCallback(async (retryCount = 0, forceRefresh = false, silent = false) => {
     if (!token) return;
 
     // Cache guard — use a ref so this is always the current value (avoids stale closure).
@@ -540,7 +541,7 @@ export default function PortalCalendarPage() {
     const maxRetries = 1;
     
     try {
-      if (retryCount === 0) {
+      if (retryCount === 0 && !silent) {
         setIsLoadingScheduledPosts(true);
       setError(null);
       }
@@ -639,6 +640,46 @@ export default function PortalCalendarPage() {
       setIsLoadingScheduledPosts(false);
     }
   }, [token]); // Fetch all posts once — no date range restriction
+
+  // Live updates: when the agency (or another reviewer) changes a post, reload the posts
+  // so this page never shows — or approves — an out-of-date caption.
+  useEffect(() => {
+    if (!token) return;
+    let since: string | null = null;
+    let stopped = false;
+    let inFlight = false;
+    const seen = new Set<string>();
+    const poll = async () => {
+      if (stopped || inFlight || document.visibilityState !== 'visible') return;
+      inFlight = true;
+      try {
+        const qs = new URLSearchParams({ token });
+        if (since) qs.set('since', since);
+        const res = await fetch(`/api/portal/changes?${qs}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.now) since = data.now;
+        const fresh = (data.changes ?? []).filter((c: { id: string }) => !seen.has(c.id));
+        fresh.forEach((c: { id: string }) => seen.add(c.id));
+        if (fresh.length > 0) await fetchScheduledPosts(0, true, true);
+      } catch {
+        // the next poll catches up
+      } finally {
+        inFlight = false;
+      }
+    };
+    void poll();
+    const interval = window.setInterval(poll, 10000);
+    const onVisible = () => { if (document.visibilityState === 'visible') void poll(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      stopped = true;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, [token, fetchScheduledPosts]);
 
   // Fetch uploads for the current date range
   const fetchUploads = useCallback(async () => {
@@ -1325,7 +1366,9 @@ export default function PortalCalendarPage() {
             post_type: postType,
             approval_status: approvalStatus,
             client_comments: comments[postKey] || '',
-            edited_caption: hasEditedCaption ? editedCaption : undefined
+            edited_caption: hasEditedCaption ? editedCaption : undefined,
+            // The caption this page loaded, so an edit can't overwrite a newer one
+            expected_caption: hasEditedCaption ? post.caption : undefined
           })
         });
         

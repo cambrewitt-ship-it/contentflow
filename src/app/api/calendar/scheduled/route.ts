@@ -6,6 +6,7 @@ import { uuidSchema } from '@/lib/validators';
 import { markOnboardingStep } from '@/lib/onboardingHelpers';
 import { TARGET_PLATFORM_IDS, normalizeTargetPlatforms } from '@/lib/targetPlatforms';
 import { syncLateSchedule, zernioPostState } from '@/lib/lateReschedule';
+import { actorStamp, agencyActor, isMissingSchema, syncZernioCaptionAfterResponse, updateCalendarPost } from '@/lib/postHistory';
 
 const booleanStringSchema = z
   .union([z.literal('true'), z.literal('false')])
@@ -176,25 +177,29 @@ export async function GET(request: Request) {
 
     // Optimized query - only select fields needed for approval board
     const baseFields = 'id, project_id, caption, scheduled_time, scheduled_date, approval_status, needs_attention, client_feedback, late_status, late_post_id, platforms_scheduled, created_at, updated_at, last_edited_at, edit_count, needs_reapproval, original_caption, target_platforms';
-    const selectFields = shouldIncludeImageData ? `${baseFields}, image_url, media_urls` : baseFields;
+    // Version history fields (migrations/042); the query falls back without them until it's run
+    const historyFields = 'caption_version, sent_caption, sent_caption_version, sent_at, sent_by_name, caption_changed_after_send, change_actor_name, change_actor_type, change_stamped_at';
+    const runQuery = (fields: string) => {
+      let query = adminSupabase
+        .from('calendar_scheduled_posts')
+        .select(shouldIncludeImageData ? `${fields}, image_url, media_urls` : fields)
+        .eq('client_id', clientId);
 
-    // Build query based on filter type
-    let query = adminSupabase
-      .from('calendar_scheduled_posts')
-      .select(selectFields)
-      .eq('client_id', clientId);
+      // Apply project filter
+      if (shouldFilterUntagged) {
+        query = query.is('project_id', null);
+      } else if (projectId) {
+        query = query.eq('project_id', projectId);
+      }
+      // If neither filterUntagged nor projectId, return all posts for client
 
-    // Apply project filter
-    if (shouldFilterUntagged) {
-      query = query.is('project_id', null);
-    } else if (projectId) {
-      query = query.eq('project_id', projectId);
+      return query.order('scheduled_date', { ascending: true }).limit(limit);
+    };
+
+    let { data, error } = await runQuery(`${baseFields}, ${historyFields}`);
+    if (error && isMissingSchema(error)) {
+      ({ data, error } = await runQuery(baseFields));
     }
-    // If neither filterUntagged nor projectId, return all posts for client
-
-    const { data, error } = await query
-      .order('scheduled_date', { ascending: true })
-      .limit(limit);
 
     const queryDuration = Date.now() - startTime;
 
@@ -382,9 +387,7 @@ export async function POST(request: Request) {
       scheduledPost.media_urls && scheduledPost.media_urls.length > 1 ? scheduledPost.media_urls : null;
     const targetPlatforms = normalizeTargetPlatforms(scheduledPost.target_platforms);
 
-    const { error: scheduleError } = await adminSupabase
-      .from('calendar_scheduled_posts')
-      .insert({
+    const insertValues = {
         id: postId,
         project_id: scheduledPost.project_id ?? null,
         client_id: scheduledPost.client_id,
@@ -396,7 +399,14 @@ export async function POST(request: Request) {
         scheduled_date: scheduledPost.scheduled_date,
         scheduled_time: scheduledPost.scheduled_time,
         created_at: now,
-      });
+      };
+    const createdBy = await agencyActor(user, 'calendar');
+    let { error: scheduleError } = await adminSupabase
+      .from('calendar_scheduled_posts')
+      .insert({ ...insertValues, ...actorStamp(createdBy) });
+    if (scheduleError && isMissingSchema(scheduleError)) {
+      ({ error: scheduleError } = await adminSupabase.from('calendar_scheduled_posts').insert(insertValues));
+    }
     
     // Build the response object without needing to fetch from DB
     const scheduled = {
@@ -532,12 +542,20 @@ export async function PATCH(request: Request) {
       ...(updates.image_url === undefined && { image_url: undefined })
     };
     
-    const { error } = await adminSupabase
-      .from('calendar_scheduled_posts')
-      .update(updateData)
-      .eq('id', postId);
+    // Never let a caller overwrite the history/sent bookkeeping directly
+    for (const key of ['caption_version', 'sent_caption', 'sent_caption_version', 'sent_at', 'sent_by_name', 'caption_changed_after_send', 'change_actor_name', 'change_actor_type', 'change_source', 'change_stamped_at']) {
+      delete (updateData as Record<string, unknown>)[key];
+    }
+
+    const actor = await agencyActor(user, 'calendar');
+    const { error } = await updateCalendarPost(adminSupabase, postId, updateData, actor);
     
     if (error) throw error;
+
+    // A caption change on a post already handed to Zernio must reach Zernio too
+    if (typeof updates.caption === 'string') {
+      syncZernioCaptionAfterResponse(postId, actor);
+    }
     
     return NextResponse.json({ success: true });
   } catch (error) {
@@ -583,14 +601,13 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: lateSync.error }, { status: lateSync.status });
     }
     
-    const { error } = await adminSupabase
-      .from('calendar_scheduled_posts')
-      .update({ 
-        scheduled_date: scheduledDate,
-        updated_at: now
-      })
-      .eq('id', postId)
-      .eq('client_id', clientId);
+    const { error } = await updateCalendarPost(
+      adminSupabase,
+      postId,
+      { scheduled_date: scheduledDate, updated_at: now },
+      await agencyActor(user, 'calendar'),
+      { client_id: clientId }
+    );
     
     if (error) {
       logger.error('Error updating post date:', error);

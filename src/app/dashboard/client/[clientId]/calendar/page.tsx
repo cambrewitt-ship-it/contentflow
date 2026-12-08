@@ -27,6 +27,8 @@ import { QuickScheduleDayTimePicker } from '@/components/QuickScheduleDayTimePic
 import { VideoThumbnail } from '@/components/VideoThumbnail';
 import { isVideoUrl } from '@/lib/videoUtils';
 import { InstagramFeedPreview, buildFeedPreviewItems } from '@/components/InstagramFeedPreview';
+import { LiveChangeToasts, type LiveChangeToast } from '@/components/post-history/LiveChangeToasts';
+import { actorText } from '@/components/post-history/PostHistory';
 
 // Platforms that reject posts without a photo or video (text-only posts can't go there)
 const MEDIA_REQUIRED_PLATFORMS = ['instagram', 'tiktok', 'youtube'];
@@ -129,6 +131,16 @@ interface Post {
   };
   needs_reapproval?: boolean;
   original_caption?: string;
+  // Version history (migrations/042)
+  caption_version?: number | null;
+  sent_caption?: string | null;
+  sent_caption_version?: number | null;
+  sent_at?: string | null;
+  sent_by_name?: string | null;
+  caption_changed_after_send?: boolean;
+  change_actor_name?: string | null;
+  change_actor_type?: string | null;
+  change_stamped_at?: string | null;
   status?: 'draft' | 'ready' | 'scheduled' | 'published' | 'archived' | 'deleted';
   post_notes?: string;
   platform?: string;
@@ -628,12 +640,14 @@ export default function CalendarPage() {
       }
     }, [clientId, selectedProjectFilter, requireAccessToken]); // Removed state dependencies to prevent recreation
 
-  const fetchScheduledPosts = useCallback(async (retryCount = 0, forceRefresh = false) => {
+  // silent: a live-update refresh — no spinner, and errors don't replace the calendar.
+  // Resolves to the loaded posts (or null when the load failed).
+  const fetchScheduledPosts = useCallback(async (retryCount = 0, forceRefresh = false, silent = false): Promise<Post[] | null> => {
     const maxRetries = 1; // Reduced retries to prevent loops
     const baseLimit = 200;
     
     try {
-      if (retryCount === 0) {
+      if (retryCount === 0 && !silent) {
         setIsLoadingScheduledPosts(true);
         setError(null);
       }
@@ -665,11 +679,11 @@ export default function CalendarPage() {
           
           if (retryCount < maxRetries) {
             console.log(`🔄 Retrying... (attempt ${retryCount + 1})`);
-            return fetchScheduledPosts(retryCount + 1);
+            return fetchScheduledPosts(retryCount + 1, forceRefresh, silent);
           } else {
-            setError('Query timeout - please try refreshing the page');
+            if (!silent) setError('Query timeout - please try refreshing the page');
             setIsLoadingScheduledPosts(false);
-            return;
+            return null;
           }
         }
         
@@ -677,7 +691,7 @@ export default function CalendarPage() {
           console.log('📭 No scheduled posts found for this project');
           setScheduledPosts({});
           setIsLoadingScheduledPosts(false);
-          return;
+          return [];
         }
         
         throw new Error(`HTTP ${response.status}: ${errorData.error || response.statusText}`);
@@ -709,6 +723,7 @@ export default function CalendarPage() {
       setClientUploads(uploadsMapped);
       setIsLoadingScheduledPosts(false);
       console.log('Scheduled posts loaded - dates:', Object.keys(mapped).length, 'Uploads dates:', Object.keys(uploadsMapped).length);
+      return posts as Post[];
       
     } catch (error) {
       if (retryCount === 0) {
@@ -720,13 +735,15 @@ export default function CalendarPage() {
       const errorMessage = error instanceof Error ? error.message : String(error);
       if (retryCount < maxRetries && errorMessage.includes('fetch')) {
         console.log(`🔄 Network error, retrying... (attempt ${retryCount + 1})`);
+        if (silent) return null;
         setTimeout(() => fetchScheduledPosts(retryCount + 1), 2000); // Longer delay
-        return;
+        return null;
       }
       
       // Show user-friendly error message
-      setError(`Failed to load scheduled posts: ${errorMessage}`);
+      if (!silent) setError(`Failed to load scheduled posts: ${errorMessage}`);
       setIsLoadingScheduledPosts(false);
+      return null;
     }
   }, [clientId, selectedProjectFilter, requireAccessToken]); // Removed state dependencies to prevent recreation
 
@@ -2125,6 +2142,7 @@ export default function CalendarPage() {
     
     let successCount = 0;
     let failCount = 0;
+    const conflictMessages: string[] = [];
     
     for (const post of postsToSchedule) {
       try {
@@ -2230,7 +2248,9 @@ export default function CalendarPage() {
           mediaType: lateMediaType,
           scheduledDateTime: scheduledDateTime,
           selectedAccounts: [account],
-          clientId: clientId
+          clientId: clientId,
+          // The copy this calendar loaded; the server refuses if it has changed since
+          expectedCaption: post.caption ?? ''
         };
         
         console.log('🚀 STEP 5 - LATE API REQUEST BODY:');
@@ -2259,6 +2279,32 @@ export default function CalendarPage() {
             return;
           }
 
+          if (response.status === 409) {
+            // Someone changed the caption after this calendar loaded it: show the latest
+            // copy and don't post the old one
+            const conflict = await response.json().catch(() => null);
+            if (conflict?.code === 'caption_changed' && typeof conflict.currentCaption === 'string') {
+              setScheduledPosts(prevScheduled => {
+                const updated = { ...prevScheduled };
+                Object.keys(updated).forEach(date => {
+                  updated[date] = updated[date].map(p =>
+                    p.id === post.id ? { ...p, caption: conflict.currentCaption, caption_version: conflict.captionVersion ?? p.caption_version } : p
+                  );
+                });
+                return updated;
+              });
+              setPostDetailModal(prev => (prev && prev.id === post.id ? { ...prev, caption: conflict.currentCaption } : prev));
+              setEditingCaptions(prev => {
+                if (!(post.id in prev)) return prev;
+                const next = { ...prev };
+                delete next[post.id];
+                return next;
+              });
+            }
+            conflictMessages.push(conflict?.error || 'Not posted: the caption changed since the calendar loaded it.');
+            throw new Error(conflict?.error || 'Caption changed');
+          }
+
           const errorText = await response.text();
           console.error('Schedule API error:', errorText);
           console.error('Schedule API status:', response.status);
@@ -2278,7 +2324,15 @@ export default function CalendarPage() {
                 if (p.id !== post.id) return p;
                 const platforms: string[] = result.platforms_scheduled
                   ?? Array.from(new Set([...(p.platforms_scheduled || []), account.platform]));
-                return { ...p, late_status: 'scheduled', late_post_id: latePostId, platforms_scheduled: platforms };
+                return {
+                  ...p,
+                  caption: finalCaption,
+                  sent_caption: finalCaption,
+                  caption_changed_after_send: false,
+                  late_status: 'scheduled',
+                  late_post_id: latePostId,
+                  platforms_scheduled: platforms,
+                };
               });
             });
             return updated;
@@ -2324,7 +2378,8 @@ export default function CalendarPage() {
     if (failCount === 0) {
       alert(`Successfully scheduled ${successCount} posts to ${account.platform}!`);
     } else {
-      alert(`Scheduled ${successCount} posts to ${account.platform}.\n\nFailed: ${failCount}`);
+      const details = conflictMessages.length ? `\n\n${conflictMessages.join('\n\n')}` : '';
+      alert(`Scheduled ${successCount} posts to ${account.platform}.\n\nFailed: ${failCount}${details}`);
     }
   };
 
@@ -2464,6 +2519,127 @@ export default function CalendarPage() {
     }
     setCreatePostModal({ open: true, weekStart, initialFiles: files });
   };
+
+  // ---- Live updates: edits, approvals and sends made anywhere show up without a reload ----
+  const [liveToasts, setLiveToasts] = useState<LiveChangeToast[]>([]);
+  const dismissLiveToast = useCallback((id: string) => setLiveToasts(prev => prev.filter(t => t.id !== id)), []);
+  const scheduledPostsRef = useRef(scheduledPosts);
+  scheduledPostsRef.current = scheduledPosts;
+  const openPostByIdRef = useRef<(postId: string) => void>(() => {});
+  openPostByIdRef.current = (postId: string) => {
+    const post = Object.values(scheduledPostsRef.current).flat().find(p => p.id === postId);
+    if (post) handleCalendarCardClick(post);
+  };
+
+  useEffect(() => {
+    if (!clientId) return;
+    let since: string | null = null;
+    let stopped = false;
+    let inFlight = false;
+    const seen = new Set<string>();
+
+    const poll = async () => {
+      if (stopped || inFlight || document.visibilityState !== 'visible') return;
+      const token = getAccessToken();
+      if (!token) return;
+      inFlight = true;
+      try {
+        const qs = new URLSearchParams({ clientId });
+        if (since) qs.set('since', since);
+        const res = await fetch(`/api/calendar/changes?${qs}`, { headers: { Authorization: `Bearer ${token}` } });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.now) since = data.now;
+        const fresh = (data.changes ?? []).filter((c: { id: string }) => !seen.has(c.id));
+        fresh.forEach((c: { id: string }) => seen.add(c.id));
+        if (fresh.length === 0) return;
+
+        const posts = await fetchScheduledPosts(0, true, true);
+        if (posts) {
+          const changedIds = new Set<string>(fresh.map((c: { post_id: string }) => c.post_id));
+          // Keep an open post modal showing the latest copy
+          setPostDetailModal(prev => {
+            if (!prev || !changedIds.has(prev.id)) return prev;
+            const latest = posts.find(p => p.id === prev.id);
+            return latest
+              ? {
+                  ...prev,
+                  caption: latest.caption,
+                  image_url: latest.image_url,
+                  media_urls: latest.media_urls ?? null,
+                  scheduled_date: latest.scheduled_date,
+                  scheduled_time: latest.scheduled_time,
+                  approval_status: latest.approval_status,
+                  late_status: latest.late_status ?? null,
+                  late_post_id: latest.late_post_id ?? null,
+                  platforms_scheduled: latest.platforms_scheduled,
+                  target_platforms: latest.target_platforms ?? [],
+                }
+              : prev;
+          });
+          // The caption a schedule click would compare against is now the latest one;
+          // drop unsaved inline edits of posts someone else changed
+          setEditingCaptions(prev => {
+            const next = { ...prev };
+            let dropped = false;
+            for (const id of changedIds) if (id in next) { delete next[id]; dropped = true; }
+            return dropped ? next : prev;
+          });
+        }
+
+        // Tell the team about changes they didn't make here
+        const notices: LiveChangeToast[] = [];
+        for (const c of fresh as Array<{ id: string; post_id: string; event: string; changed_fields: string[] | null; caption_version: number | null; actor_type: string; actor_name: string | null; note: string | null }>) {
+          const who = actorText(c.actor_type, c.actor_name);
+          const fields = c.changed_fields ?? [];
+          const preview = posts?.find(p => p.id === c.post_id)?.caption?.replace(/\s+/g, ' ').slice(0, 90);
+          if (c.event === 'zernio_update_failed' || c.event === 'send_blocked') {
+            notices.push({ id: c.id, tone: 'warning', postId: c.post_id, title: c.event === 'send_blocked' ? 'Posting stopped — the caption had changed' : 'Zernio still has an older caption', body: c.note ?? undefined });
+          } else if (c.event === 'edited' && c.actor_type !== 'agency' && c.actor_type !== 'system') {
+            const what = fields.includes('caption')
+              ? `edited the caption (now version ${c.caption_version ?? '?'})`
+              : fields.includes('approval_status')
+                ? 'changed the approval status'
+                : fields.includes('schedule')
+                  ? 'moved a post'
+                  : 'changed a post';
+            notices.push({ id: c.id, tone: fields.includes('caption') ? 'warning' : 'info', postId: c.post_id, title: `${who} ${what}`, body: preview ? `"${preview}…"` : undefined });
+          }
+        }
+        if (notices.length) setLiveToasts(prev => [...prev, ...notices].slice(-8));
+      } catch {
+        // offline or a blip: the next poll catches up
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void poll();
+    const interval = window.setInterval(poll, 8000);
+    const onVisible = () => { if (document.visibilityState === 'visible') void poll(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      stopped = true;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientId, getAccessToken]);
+
+  // Deep link from a notification: /calendar?post=<id> opens that post
+  const deepLinkHandled = useRef(false);
+  useEffect(() => {
+    if (deepLinkHandled.current) return;
+    const postId = new URLSearchParams(window.location.search).get('post');
+    if (!postId) { deepLinkHandled.current = true; return; }
+    const post = Object.values(scheduledPosts).flat().find(p => p.id === postId);
+    if (!post) return;
+    deepLinkHandled.current = true;
+    handleCalendarCardClick(post);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scheduledPosts]);
 
   // Keep an open post modal in step with the calendar (e.g. after scheduling it from the modal).
   useEffect(() => {
@@ -3205,6 +3381,8 @@ export default function CalendarPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <LiveChangeToasts toasts={liveToasts} onDismiss={dismissLiveToast} onOpenPost={(id) => openPostByIdRef.current(id)} />
 
       {/* Post Detail Modal */}
       {postDetailModal && (
