@@ -39,7 +39,8 @@ export async function GET(request: NextRequest) {
     const startDate = searchParams.get('startDate');
     const endDate = searchParams.get('endDate');
 
-    // Build posts query with optional date range
+    // Build posts query with optional date range (a function: each page needs a fresh builder)
+    const buildPostsQuery = () => {
     let postsQuery = supabase
       .from('calendar_scheduled_posts')
       .select(`
@@ -62,10 +63,25 @@ export async function GET(request: NextRequest) {
       .eq('client_id', clientId)
       .not('scheduled_date', 'is', null)
       .order('scheduled_date', { ascending: true })
-      .order('scheduled_time', { ascending: true });
+      .order('scheduled_time', { ascending: true })
+      .order('id', { ascending: true });
 
     if (startDate) postsQuery = postsQuery.gte('scheduled_date', startDate);
     if (endDate) postsQuery = postsQuery.lte('scheduled_date', endDate);
+    return postsQuery;
+    };
+    // Supabase returns at most 1000 rows per request: read every page so no post is silently left out
+    const PAGE_SIZE = 1000;
+    const fetchAllPosts = async () => {
+      const rows: any[] = [];
+      for (let from = 0; ; from += PAGE_SIZE) {
+        const { data, error } = await buildPostsQuery().range(from, from + PAGE_SIZE - 1);
+        if (error) return { data: null, error };
+        rows.push(...(data ?? []));
+        if (!data || data.length < PAGE_SIZE) break;
+      }
+      return { data: rows, error: null };
+    };
 
     // Build events query with same date range
     let eventsQuery = supabase
@@ -84,7 +100,7 @@ export async function GET(request: NextRequest) {
       { data: calendarEvents },
     ] = await Promise.all([
       supabase.from('clients').select('id, name, timezone, logo_url').eq('id', clientId).single(),
-      postsQuery,
+      fetchAllPosts(),
       eventsQuery,
     ]);
 

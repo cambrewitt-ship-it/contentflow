@@ -644,7 +644,6 @@ export default function CalendarPage() {
   // Resolves to the loaded posts (or null when the load failed).
   const fetchScheduledPosts = useCallback(async (retryCount = 0, forceRefresh = false, silent = false): Promise<Post[] | null> => {
     const maxRetries = 1; // Reduced retries to prevent loops
-    const baseLimit = 200;
     
     try {
       if (retryCount === 0 && !silent) {
@@ -653,7 +652,7 @@ export default function CalendarPage() {
       }
       
       // Build query string based on filter
-      let queryString = `clientId=${clientId}&limit=${baseLimit}&includeImageData=true`;
+      let queryString = `clientId=${clientId}&includeImageData=true`;
       if (selectedProjectFilter === 'untagged') {
         queryString += '&filterUntagged=true';
       } else if (selectedProjectFilter !== 'all') {

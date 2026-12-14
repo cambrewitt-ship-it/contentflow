@@ -16,18 +16,20 @@ const getQuerySchema = z.object({
   clientId: uuidSchema,
   projectId: uuidSchema.nullish(),
   filterUntagged: booleanStringSchema,
+  // Omitted = every post for the client. The calendar needs the full set: a capped list
+  // (ordered by date) silently drops the furthest-out posts once a client has more than the cap.
   limit: z
     .string()
     .optional()
     .transform((value) => {
-      if (value === undefined) return 50;
+      if (value === undefined) return undefined;
       const parsed = Number.parseInt(value, 10);
       if (Number.isNaN(parsed)) {
         throw new Error('limit must be a number');
       }
       return parsed;
     })
-    .refine((value) => value >= 1 && value <= 200, {
+    .refine((value) => value === undefined || (value >= 1 && value <= 200), {
       message: 'limit must be between 1 and 200',
     }),
   includeImageData: booleanStringSchema,
@@ -121,6 +123,8 @@ async function verifyClientOwnership(
   return true;
 }
 
+const SCHEDULED_PAGE_SIZE = 1000;
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
 
@@ -179,7 +183,7 @@ export async function GET(request: Request) {
     const baseFields = 'id, project_id, caption, scheduled_time, scheduled_date, approval_status, needs_attention, client_feedback, late_status, late_post_id, platforms_scheduled, created_at, updated_at, last_edited_at, edit_count, needs_reapproval, original_caption, target_platforms';
     // Version history fields (migrations/042); the query falls back without them until it's run
     const historyFields = 'caption_version, sent_caption, sent_caption_version, sent_at, sent_by_name, caption_changed_after_send, change_actor_name, change_actor_type, change_stamped_at';
-    const runQuery = (fields: string) => {
+    const buildQuery = (fields: string) => {
       let query = adminSupabase
         .from('calendar_scheduled_posts')
         .select(shouldIncludeImageData ? `${fields}, image_url, media_urls` : fields)
@@ -193,7 +197,26 @@ export async function GET(request: Request) {
       }
       // If neither filterUntagged nor projectId, return all posts for client
 
-      return query.order('scheduled_date', { ascending: true }).limit(limit);
+      // id as the tiebreaker keeps the order stable, so paging never skips or repeats a row
+      return query
+        .order('scheduled_date', { ascending: true })
+        .order('scheduled_time', { ascending: true })
+        .order('id', { ascending: true });
+    };
+    // Supabase returns at most 1000 rows per request, so read every page unless a limit was asked for
+    const runQuery = async (fields: string) => {
+      if (limit !== undefined) {
+        const limited = await buildQuery(fields).limit(limit);
+        return { data: limited.data as unknown as Record<string, unknown>[] | null, error: limited.error };
+      }
+      const rows: Record<string, unknown>[] = [];
+      for (let from = 0; ; from += SCHEDULED_PAGE_SIZE) {
+        const { data: page, error: pageError } = await buildQuery(fields).range(from, from + SCHEDULED_PAGE_SIZE - 1);
+        if (pageError) return { data: null, error: pageError };
+        rows.push(...((page ?? []) as unknown as Record<string, unknown>[]));
+        if (!page || page.length < SCHEDULED_PAGE_SIZE) break;
+      }
+      return { data: rows, error: null };
     };
 
     let { data, error } = await runQuery(`${baseFields}, ${historyFields}`);

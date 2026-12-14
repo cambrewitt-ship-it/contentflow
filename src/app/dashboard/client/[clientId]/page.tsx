@@ -228,7 +228,7 @@ export default function ClientDashboard({ params }: { params: Promise<{ clientId
         return
       }
       
-      const response = await fetch(`/api/calendar/scheduled?clientId=${clientId}&limit=200`, {
+      const response = await fetch(`/api/calendar/scheduled?clientId=${clientId}`, {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Content-Type': 'application/json'
