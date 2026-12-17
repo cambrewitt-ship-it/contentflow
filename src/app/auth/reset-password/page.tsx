@@ -1,13 +1,22 @@
 "use client";
 
 import { useState, useEffect, useRef, Suspense } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../../components/ui/card';
 import { supabase } from '../../../lib/supabaseClient';
 import { Eye, EyeOff } from 'lucide-react';
+
+// Messages shown when the reset link can't be used. Each one points to a new link.
+const LINK_EXPIRED =
+  'This reset link has expired or has already been used. Each link works once and only for a limited time — request a new one below.';
+const LINK_NOT_VERIFIED =
+  "We couldn't verify this reset link. Open it in the same browser you used to request it, or request a new link below.";
+const NO_LINK = 'Open the password reset link from your email to set a new password.';
+
+type LinkState = 'checking' | 'ready' | 'invalid';
 
 function ResetPasswordForm() {
   const [password, setPassword] = useState('');
@@ -17,94 +26,116 @@ function ResetPasswordForm() {
   const [success, setSuccess] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [sessionEstablished, setSessionEstablished] = useState(false);
-  const [debugInfo, setDebugInfo] = useState<string>('');
-  const hasAttemptedSession = useRef(false); // Prevent duplicate session attempts
+  const [linkState, setLinkState] = useState<LinkState>('checking');
+  const [accountEmail, setAccountEmail] = useState('');
+  const hasCheckedLink = useRef(false); // Check the link once per mount (React dev runs effects twice)
   const router = useRouter();
-  const searchParams = useSearchParams();
+
+  const sessionEstablished = linkState === 'ready';
 
   useEffect(() => {
-    // Prevent running this effect multiple times
-    if (hasAttemptedSession.current) {
-      console.log('⏭️ Session establishment already attempted, skipping');
-      return;
-    }
-    
-    hasAttemptedSession.current = true;
-    
-    // Check if we have the reset token in the hash fragment
-    // Supabase sends password reset tokens in the URL hash (e.g., #type=recovery&access_token=...)
-    const hash = window.location.hash;
-    
-    // Debug logging
-    console.log('🔍 Password Reset Debug:');
-    console.log('- Full URL:', window.location.href);
-    console.log('- Hash:', hash || '(no hash found)');
-    
-    if (hash) {
-      const hashParams = new URLSearchParams(hash.substring(1));
-      const accessToken = hashParams.get('access_token');
-      const refreshToken = hashParams.get('refresh_token');
-      const type = hashParams.get('type');
+    if (hasCheckedLink.current) return;
+    hasCheckedLink.current = true;
 
-      console.log('- Type:', type || '(missing)');
-      console.log('- Has Access Token:', !!accessToken);
-      console.log('- Has Refresh Token:', !!refreshToken);
-      
-      // Store debug info for display
-      setDebugInfo(`Hash found: ${!!hash}, Type: ${type || 'missing'}, Tokens: ${!!accessToken && !!refreshToken ? 'present' : 'missing'}`);
+    // Supabase can send people here in three shapes, depending on the email
+    // template and the client's auth flow:
+    //   ?token_hash=…&type=recovery  — recommended template; works in any browser
+    //   ?code=…                      — PKCE (our client's default); supabase-js swaps
+    //                                  it for a session on load, but only in the
+    //                                  browser that requested the reset
+    //   #access_token=…&type=recovery — legacy implicit-flow links
+    // or with ?error=…/#error=… when the link has expired or was already used.
+    const query = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const read = (key: string) => query.get(key) ?? hash.get(key);
+    const cleanUrl = () => window.history.replaceState(null, '', window.location.pathname);
 
-      if (type === 'recovery' && accessToken && refreshToken) {
-        // We have valid recovery tokens - set the session
-        const establishSession = async () => {
-          try {
-            console.log('🔐 Attempting to establish session...');
-            
-            // Clear the hash from URL BEFORE establishing session to prevent re-triggers
-            window.history.replaceState(null, '', window.location.pathname);
-            
-            const { data, error: sessionError } = await supabase.auth.setSession({
-              access_token: accessToken,
-              refresh_token: refreshToken,
-            });
+    const fail = (message: string) => {
+      setError(message);
+      setLinkState('invalid');
+    };
+    const ready = (email?: string | null) => {
+      setAccountEmail(email ?? '');
+      setError('');
+      setLinkState('ready');
+    };
 
-            if (sessionError) {
-              console.error('❌ Session establishment error:', sessionError);
-              setError(`Failed to verify reset link: ${sessionError.message}`);
-              setDebugInfo(`Error: ${sessionError.message}`);
-              return;
-            }
-
-            if (data.session) {
-              console.log('✅ Session established successfully');
-              setSessionEstablished(true);
-              setError('');
-              setDebugInfo('Session established successfully');
-            } else {
-              console.error('❌ No session returned');
-              setError('Invalid or expired reset link. Please request a new one.');
-              setDebugInfo('No session returned from setSession');
-            }
-          } catch (err) {
-            console.error('💥 Error establishing session:', err);
-            setError('Failed to verify reset link. Please request a new one.');
-            setDebugInfo(`Exception: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        };
-
-        establishSession();
-      } else {
-        // Invalid token format
-        console.error('❌ Invalid token format');
-        setError('Invalid or expired reset link. Please request a new one.');
-        setDebugInfo(`Invalid format - Type: ${type}, Has tokens: ${!!accessToken && !!refreshToken}`);
+    const checkLink = async () => {
+      // 1. Supabase reported a problem with the link
+      const linkError = read('error_description') || read('error');
+      const errorCode = read('error_code');
+      if (linkError || errorCode) {
+        console.warn('Password reset link error:', { errorCode, linkError });
+        cleanUrl();
+        fail(errorCode === 'otp_expired' || !linkError ? LINK_EXPIRED : `${LINK_EXPIRED} (${linkError})`);
+        return;
       }
-    } else {
-      // No hash found - invalid or expired link
-      console.error('❌ No hash fragment found in URL');
-      setError('Invalid or expired reset link. Please request a new one.');
-      setDebugInfo('No hash fragment in URL - did you click the link from the email?');
-    }
+
+      // 2. Token-hash link: verify it here, independent of the browser
+      // The page remounts when sign-in state changes (the layout only adds the
+      // credits provider for signed-in users), so drop the one-time token from
+      // the URL before using it — a remount must not try it a second time.
+      const tokenHash = query.get('token_hash');
+      if (tokenHash) {
+        cleanUrl();
+        const { data, error: verifyError } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: 'recovery',
+        });
+        if (verifyError || !data.session) {
+          console.warn('Password reset token verification failed:', verifyError);
+          fail(LINK_EXPIRED);
+          return;
+        }
+        ready(data.session.user.email);
+        return;
+      }
+
+      // 3. Legacy link with the session tokens in the hash
+      const accessToken = hash.get('access_token');
+      const refreshToken = hash.get('refresh_token');
+      if (accessToken && refreshToken) {
+        cleanUrl();
+        const { data, error: sessionError } = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+        if (sessionError || !data.session) {
+          console.warn('Password reset session error:', sessionError);
+          fail(LINK_EXPIRED);
+          return;
+        }
+        ready(data.session.user.email);
+        return;
+      }
+
+      // 4. PKCE link (?code=…). getSession() waits for supabase-js to finish
+      // starting up, which includes exchanging the code. A failed exchange
+      // clears the session, so a session here means the link worked — or the
+      // person was already signed in, in which case the form names the account
+      // it will change. (The URL can't be used to tell: Next.js restores the
+      // original ?code= while hydrating, after supabase-js has removed it.)
+      const hadCode = query.has('code');
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (session) {
+        if (hadCode) cleanUrl();
+        ready(session.user.email);
+        return;
+      }
+      if (hadCode) {
+        cleanUrl();
+        fail(LINK_NOT_VERIFIED);
+        return;
+      }
+      fail(NO_LINK);
+    };
+
+    checkLink().catch((err) => {
+      console.error('Error checking password reset link:', err);
+      fail(LINK_NOT_VERIFIED);
+    });
   }, []);
 
   // Password validation
@@ -147,13 +178,10 @@ function ResetPasswordForm() {
       setLoading(false);
     } else {
       setSuccess(true);
-      setLoading(false);
-      // Sign out to clear the recovery session
+      // Sign out to clear the recovery session. Signing out remounts this page
+      // (see above), so the login page shows the confirmation instead.
       await supabase.auth.signOut();
-      // Redirect to login after successful reset
-      setTimeout(() => {
-        router.push('/auth/login');
-      }, 2000);
+      router.push('/auth/login?reset=success');
     }
   };
 
@@ -163,15 +191,30 @@ function ResetPasswordForm() {
         <CardHeader className="text-center">
           <CardTitle className="text-2xl font-bold">Set New Password</CardTitle>
           <CardDescription>
-            Enter your new password below
+            {sessionEstablished && accountEmail
+              ? `Choose a new password for ${accountEmail}`
+              : 'Enter your new password below'}
           </CardDescription>
         </CardHeader>
         <CardContent>
           {success ? (
             <div className="space-y-4">
               <div className="text-sm text-green-600 bg-green-50 p-3 rounded-md">
-                Password updated successfully! Redirecting to login...
+                Password updated. Taking you to sign in...
               </div>
+            </div>
+          ) : linkState === 'checking' ? (
+            <div className="text-sm text-muted-foreground text-center py-4">
+              Checking your reset link...
+            </div>
+          ) : linkState === 'invalid' ? (
+            <div className="space-y-4">
+              <div className="text-sm text-red-600 bg-red-50 p-3 rounded-md">
+                {error}
+              </div>
+              <Button asChild className="w-full">
+                <Link href="/auth/forgot-password">Request a new reset link</Link>
+              </Button>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -251,28 +294,8 @@ function ResetPasswordForm() {
                 )}
               </div>
               {error && (
-                <div className="space-y-2">
-                  <div className="text-sm text-red-600 bg-red-50 p-3 rounded-md">
-                    {error}
-                  </div>
-                  {process.env.NODE_ENV === 'development' && debugInfo && (
-                    <div className="text-xs text-gray-600 bg-gray-50 p-2 rounded-md font-mono">
-                      <strong>Debug:</strong> {debugInfo}
-                    </div>
-                  )}
-                  {!sessionEstablished && (
-                    <div className="text-sm text-blue-600 bg-blue-50 p-3 rounded-md">
-                      <p className="font-semibold mb-2">How to test password reset:</p>
-                      <ol className="list-decimal list-inside space-y-1 text-xs">
-                        <li>Go to the login page</li>
-                        <li>Click "Forgot your password?"</li>
-                        <li>Enter your email and submit</li>
-                        <li>Check your email inbox</li>
-                        <li>Click the reset link in the email</li>
-                      </ol>
-                      <p className="mt-2 text-xs">Note: You cannot access this page directly without clicking the email link.</p>
-                    </div>
-                  )}
+                <div className="text-sm text-red-600 bg-red-50 p-3 rounded-md">
+                  {error}
                 </div>
               )}
               <Button 
@@ -280,7 +303,7 @@ function ResetPasswordForm() {
                 className="w-full" 
                 disabled={loading || !isPasswordValid || !passwordsMatch || !sessionEstablished}
               >
-                {loading ? 'Updating...' : sessionEstablished ? 'Update Password' : 'Verifying link...'}
+                {loading ? 'Updating...' : 'Update Password'}
               </Button>
             </form>
           )}

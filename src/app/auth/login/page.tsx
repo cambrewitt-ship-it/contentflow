@@ -20,6 +20,7 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const priceId = searchParams?.get('priceId') || '';
+  const passwordWasReset = searchParams?.get('reset') === 'success';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,6 +90,11 @@ function LoginForm() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {passwordWasReset && (
+            <div className="mb-4 text-sm text-green-600 bg-green-50 p-3 rounded-md">
+              Your password has been updated. Sign in with your new password.
+            </div>
+          )}
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
               <label htmlFor="email" className="text-sm font-medium">

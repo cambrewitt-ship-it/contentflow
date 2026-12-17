@@ -49,6 +49,7 @@ export async function middleware(req: NextRequest) {
     '/auth/login',
     '/auth/signup',
     '/auth/callback',
+    '/auth/confirm', // Email links (password reset etc.) — the user isn't signed in yet
     '/auth/forgot-password',
     '/auth/reset-password',
     '/pricing',
