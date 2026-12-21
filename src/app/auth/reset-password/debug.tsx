@@ -59,8 +59,8 @@ export default function ResetPasswordDebug() {
             <h3 className="font-bold mb-2">What to Check:</h3>
             <ul className="text-sm space-y-2 list-disc list-inside">
               <li>Did you click a link from the password reset email?</li>
-              <li>Or did you navigate here directly? (won't work without tokens)</li>
-              <li>Is "Has Hash" showing ✅ Yes?</li>
+              <li>Or did you navigate here directly? (won’t work without tokens)</li>
+              <li>Is “Has Hash” showing ✅ Yes?</li>
               <li>Are all tokens present? (Access Token, Refresh Token, Type=recovery)</li>
             </ul>
           </div>

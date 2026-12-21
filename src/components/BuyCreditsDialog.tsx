@@ -134,7 +134,7 @@ export function BuyCreditsDialog({ open, onOpenChange }: BuyCreditsDialogProps) 
         <div className="mt-4 pt-4 border-t">
           <p className="text-xs text-gray-500 text-center">
             Credits are added to your monthly limit and never expire.
-            You'll be redirected to Stripe for secure payment processing.
+            You’ll be redirected to Stripe for secure payment processing.
           </p>
         </div>
       </DialogContent>

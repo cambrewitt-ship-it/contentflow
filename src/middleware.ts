@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { simpleRateLimitMiddleware } from './lib/simpleRateLimit';
 import { safeReturnPath } from './lib/returnPath';
+import { isPublicPath } from './lib/publicRoutes';
 // NOTE: CSRF protection removed from middleware - causes Edge Runtime errors with crypto module
 // CSRF protection should be implemented at the API route level instead
 // import { enhancedCSRFProtection } from './lib/csrfProtection';
@@ -43,58 +44,10 @@ export async function middleware(req: NextRequest) {
     });
   }
 
-  // Define public routes that don't require authentication
-  const publicRoutes = [
-    '/',
-    '/auth/login',
-    '/auth/signup',
-    '/auth/callback',
-    '/auth/confirm', // Email links (password reset etc.) — the user isn't signed in yet
-    '/auth/forgot-password',
-    '/auth/reset-password',
-    '/pricing',
-    '/features',
-    '/contact',
-    '/terms',
-    '/blog',
-    '/social-preview',
-    '/oauth/complete', // Social OAuth result page (forwards signed-in users on)
-  ];
-
-  // Define public API routes that don't require authentication
-  const publicApiPrefixes = [
-    '/api/reports/', // Shared monthly client reports (share token, checked in the route)
-    '/api/portal/', // Client portal (uses token auth)
-    '/api/auth/',   // Auth endpoints
-    '/api/stripe/webhook', // Stripe webhooks
-    '/api/stripe/callback', // Stripe checkout callback (handles auth internally)
-    '/api/late/oauth-callback', // Social OAuth return from LATE (handles auth internally)
-    '/api/late/facebook-callback', // Facebook OAuth return from LATE
-    '/api/late/webhook', // Zernio (LATE) webhooks (HMAC signature, checked in the route)
-    '/api/cron/', // Scheduled jobs from GitHub Actions (CRON_SECRET, checked in each route)
-    '/api/ingest/', // Agent ingest (bearer token, checked in the route)
-    '/api/media/playable', // Browser-playable copies of uploaded videos (portal/approval viewers; own bucket only)
-    '/api/approval-watchers/unsubscribe', // "Stop these emails" link in approval update emails (token checked in the route)
-  ];
-
-  // Define public dynamic routes
-  const publicDynamicPrefixes = [
-    '/report/', // Shared monthly client reports
-    '/portal/',     // Client portal pages
-    '/approval/',   // Approval pages with tokens
-    '/blog/',       // Blog article pages
-    '/social-preview/', // Platform-specific preview landing pages
-  ];
-
   const pathname = req.nextUrl.pathname;
 
-  // Check if it's a public route
-  const isPublicRoute = publicRoutes.includes(pathname);
-  const isPublicApi = publicApiPrefixes.some(prefix => pathname.startsWith(prefix));
-  const isPublicDynamic = publicDynamicPrefixes.some(prefix => pathname.startsWith(prefix));
-  
   // If it's a public route, allow access
-  if (isPublicRoute || isPublicApi || isPublicDynamic) {
+  if (isPublicPath(pathname)) {
     // Redirect authenticated users away from auth pages to dashboard
     // Only redirect if we have a valid session with a user
     if (session?.user && (pathname === '/auth/login' || pathname === '/auth/signup')) {

@@ -40,6 +40,7 @@
   "exclude": [
     "node_modules",
     "docs/archive",
-    "supabase/functions"
+    "supabase/functions",
+    "scripts/oneonethree-autopost"
   ]
 }

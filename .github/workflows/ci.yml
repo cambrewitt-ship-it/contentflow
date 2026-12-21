@@ -1,0 +1,52 @@
+name: CI
+
+# Safety checks on every push and pull request. A red ✗ on a commit means something here failed:
+# open the run to see which step. Vercel still deploys on its own, so check this before merging.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Type check (fails on new type errors)
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+        env:
+          # Placeholders: the build checks these are set but never calls the services.
+          # Real values live in Vercel. Never put real keys here.
+          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder
+          NEXT_SUPABASE_SERVICE_ROLE: ci-placeholder
+          OPENAI_API_KEY: sk-ci-placeholder
+          STRIPE_SECRET_KEY: sk_live_ci_placeholder
+          STRIPE_WEBHOOK_SECRET: whsec_ci_placeholder
+          NEXT_PUBLIC_STRIPE_STARTER_PRICE_ID: price_ci_placeholder
+          LATE_API_KEY: ci-placeholder
+          CSRF_SECRET_KEY: ci-placeholder-ci-placeholder-ci-placeholder
+          NEXT_TELEMETRY_DISABLED: '1'

@@ -4,7 +4,14 @@ import { checkSocialMediaPostingPermission } from '@/lib/subscriptionMiddleware'
 import { requireClientOwnership } from '@/lib/authHelpers';
 import { markOnboardingStep } from '@/lib/onboardingHelpers';
 import { toLateMediaItem, LateUploadError, isVideoMediaUrl } from '@/lib/lateMedia';
-import { zonedLocalToUtcMs } from '@/lib/lateReschedule';
+import {
+  captionChangedSinceLoad,
+  platformOutcomes,
+  scheduleTiming,
+  splitAccountsByOutcome,
+  zernioErrorMessage,
+  type ScheduleAccount,
+} from '@/lib/zernioSchedule';
 import { withFacebookCaptions } from '@/lib/captionLibraryServer';
 import {
   actorLabel,
@@ -18,74 +25,6 @@ import {
 // Carousel posts re-host each extra photo on LATE before scheduling
 export const maxDuration = 300;
 
-const PAST_DUE_BUFFER_MS = 60 * 1000;
-
-type ScheduleAccount = { platform: string; _id: string; username?: string; displayName?: string };
-
-/** A readable reason from a Zernio error response, so the person scheduling sees why it failed. */
-function zernioErrorMessage(status: number, text: string): string {
-  let parsed: Record<string, unknown> | null = null;
-  try {
-    parsed = JSON.parse(text) as Record<string, unknown>;
-  } catch {
-    // not JSON
-  }
-  const errorField = parsed?.error;
-  const raw =
-    (errorField && typeof errorField === 'object' ? (errorField as { message?: unknown }).message : errorField) ??
-    parsed?.message ??
-    text;
-  const message = (typeof raw === 'string' ? raw : JSON.stringify(raw)).trim();
-  const code = String(parsed?.code ?? (errorField as { code?: unknown } | undefined)?.code ?? '');
-  if (status === 409 && /duplicate/i.test(`${code} ${message}`)) {
-    return 'Zernio already has this exact post (same copy and media) for one of these accounts from the last 24 hours, so it refused a duplicate.';
-  }
-  if (status === 401) return 'The social scheduler rejected our API key. Please contact support.';
-  if (status === 402) return 'The social scheduler account is out of credit or posts for this plan.';
-  if (status === 403 && /disconnect/i.test(`${code} ${message}`)) {
-    return 'One of the selected accounts is disconnected. Reconnect it in Social Accounts and try again.';
-  }
-  if (status === 429) return 'Too many posts sent at once. Wait a minute and try again.';
-  return message ? message.slice(0, 500) : `The social scheduler returned an error (${status}).`;
-}
-
-type PlatformOutcome = { platform: string; accountId?: string; failed: boolean; error?: string };
-
-/**
- * Per-platform results from a created Zernio post. Platforms publish independently, so
- * one can fail (e.g. Instagram rejecting the media) while the others are scheduled.
- */
-function platformOutcomes(lateData: Record<string, unknown>): PlatformOutcome[] {
-  const outcomes: PlatformOutcome[] = [];
-  const post = lateData.post as { platforms?: unknown[] } | undefined;
-  for (const entry of Array.isArray(post?.platforms) ? post!.platforms : []) {
-    const e = entry as { platform?: string; accountId?: unknown; status?: string; errorMessage?: string; error?: string };
-    if (!e?.platform) continue;
-    const accountId =
-      typeof e.accountId === 'string' ? e.accountId : (e.accountId as { _id?: string } | undefined)?._id;
-    outcomes.push({
-      platform: String(e.platform).toLowerCase(),
-      accountId,
-      failed: String(e.status ?? '').toLowerCase() === 'failed',
-      error: e.errorMessage || e.error,
-    });
-  }
-  // 207 responses also list results here
-  const results = Array.isArray(lateData.platformResults) ? lateData.platformResults : [];
-  for (const entry of results) {
-    const r = entry as { platform?: string; status?: string; error?: string };
-    if (!r?.platform || String(r.status ?? '').toLowerCase() !== 'failed') continue;
-    const platform = String(r.platform).toLowerCase();
-    const existing = outcomes.find((o) => o.platform === platform);
-    if (existing) {
-      existing.failed = true;
-      existing.error = existing.error || r.error;
-    } else {
-      outcomes.push({ platform, failed: true, error: r.error });
-    }
-  }
-  return outcomes;
-}
 // Platforms that reject posts without a photo or video
 const MEDIA_REQUIRED_PLATFORMS = new Set(['instagram', 'tiktok', 'youtube', 'pinterest']);
 
@@ -220,7 +159,7 @@ export async function POST(request: NextRequest) {
     const savedCaption: string = typeof scheduledPost.caption === 'string' ? scheduledPost.caption : '';
 
     // Never send copy the browser loaded before someone else changed it
-    if (typeof expectedCaption === 'string' && savedCaption.trim() !== expectedCaption.trim()) {
+    if (captionChangedSinceLoad(savedCaption, expectedCaption)) {
       const change = await latestCaptionChange(postId);
       const changedBy = change ? actorLabel(change.actor_type, change.actor_name) : 'Someone';
       await recordPostEvent({
@@ -302,14 +241,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // LATE publishes a post whose time has passed inside the request itself, which for an
-    // Instagram carousel takes over a minute and can outlive our request. Schedule those a
-    // minute out instead so LATE queues them and responds straight away.
-    const scheduledUtcMs = zonedLocalToUtcMs(localDateTime, clientTimezone);
-    const isPastDue = !Number.isNaN(scheduledUtcMs) && scheduledUtcMs < Date.now() + PAST_DUE_BUFFER_MS;
-    const scheduleTiming = isPastDue
-      ? { scheduledFor: new Date(Date.now() + PAST_DUE_BUFFER_MS).toISOString(), timezone: 'UTC' }
-      : { scheduledFor: localDateTime, timezone: clientTimezone }; // e.g. "2024-09-16T18:00:00"
+    // Past-due posts go a minute out so Zernio queues them (see scheduleTiming)
+    const { pastDue: isPastDue, timing } = scheduleTiming(localDateTime, clientTimezone);
 
     // Log what we're sending to LATE
     // Facebook can't tag through the API, so saved @instagramhandles read as the
@@ -334,7 +267,7 @@ export async function POST(request: NextRequest) {
     const requestBody = {
       content: finalContent,
       platforms: platformsWithCaptions,
-      ...scheduleTiming,
+      ...timing,
       ...(lateMediaUrl
         ? {
             mediaItems: [
@@ -397,26 +330,7 @@ export async function POST(request: NextRequest) {
     });
 
     // Platforms publish independently: keep the accounts that went through, report the rest
-    const outcomes = platformOutcomes(lateData);
-    const failedOutcomes = outcomes.filter((o) => o.failed);
-    const accountFailed = (account: ScheduleAccount) =>
-      failedOutcomes.some(
-        (o) =>
-          o.platform === String(account.platform).toLowerCase() &&
-          (!o.accountId || o.accountId === account._id)
-      );
-    const scheduledAccounts = requestedAccounts.filter((a) => !accountFailed(a));
-    const failedPlatforms = requestedAccounts
-      .filter(accountFailed)
-      .map((a) => ({
-        platform: a.platform,
-        accountId: a._id,
-        name: a.displayName || a.username || a.platform,
-        error:
-          failedOutcomes.find(
-            (o) => o.platform === String(a.platform).toLowerCase() && (!o.accountId || o.accountId === a._id)
-          )?.error || 'Failed to publish',
-      }));
+    const { scheduledAccounts, failedPlatforms } = splitAccountsByOutcome(requestedAccounts, platformOutcomes(lateData));
 
     if (scheduledAccounts.length === 0) {
       logger.error('Zernio failed every platform of the post', { latePostId, failedPlatforms });
