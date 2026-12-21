@@ -479,32 +479,45 @@ export async function updateSubscriptionTier(
   return data;
 }
 
-// Add purchased credits to subscription
-// This increases max_ai_credits_per_month (not ai_credits_used_this_month)
+/**
+ * Adds a bought credit pack to `user_profiles.ai_credits_purchased` (spent first, never expires),
+ * once per Stripe checkout: `apply_ai_credit_purchase` (migrations/043) records the checkout and
+ * adds the credits in one transaction, and does nothing if Stripe re-sends the same event.
+ * Returns false when this checkout was already applied. Throws on failure, so the Stripe webhook
+ * answers 500 and Stripe retries.
+ *
+ * Never add bought credits to `subscriptions.max_ai_credits_per_month`: every plan update from
+ * Stripe resets that to the plan's allowance (docs/BUGS.md).
+ */
 export async function addPurchasedCredits(
   userId: string,
-  credits: number
-) {
-  const subscription = await getUserSubscription(userId);
+  credits: number,
+  purchase: { checkoutSessionId: string; amountTotal?: number | null; currency?: string | null }
+): Promise<boolean> {
+  const { data, error } = await supabaseAdmin.rpc('apply_ai_credit_purchase', {
+    p_session_id: purchase.checkoutSessionId,
+    p_user_id: userId,
+    p_credits: credits,
+    p_amount_total: purchase.amountTotal ?? null,
+    p_currency: purchase.currency ?? null,
+  });
+  if (!error) return data !== false;
 
-  if (!subscription) {
-    throw new Error('No subscription found for user');
-  }
+  // Migration 043 not run yet: add the credits directly (no protection against Stripe re-sends)
+  const missingFunction = error.code === 'PGRST202' || error.code === '42883';
+  if (!missingFunction) throw error;
+  console.warn('apply_ai_credit_purchase is missing (run migrations/043-ai-credit-purchases.sql); adding credits directly');
 
-  const newMaxCredits = subscription.max_ai_credits_per_month === -1 
-    ? -1 // Unlimited stays unlimited
-    : subscription.max_ai_credits_per_month + credits;
-
-  const { data, error } = await supabaseAdmin
-    .from('subscriptions')
-    .update({
-      max_ai_credits_per_month: newMaxCredits,
-    })
-    .eq('user_id', userId)
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
+  const { data: profile, error: readError } = await supabaseAdmin
+    .from('user_profiles')
+    .select('ai_credits_purchased')
+    .eq('id', userId)
+    .maybeSingle();
+  if (readError) throw readError;
+  const { error: writeError } = await supabaseAdmin
+    .from('user_profiles')
+    .upsert({ id: userId, ai_credits_purchased: (profile?.ai_credits_purchased ?? 0) + credits }, { onConflict: 'id' });
+  if (writeError) throw writeError;
+  return true;
 }
 

@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
   try {
     const auth = await requireAuth(req);
     if (auth.error) return auth.error;
-    const { user } = auth;
+    const { user, supabase } = auth;
 
     // Get user's subscription and billing history
     let subscription = await getUserSubscription(user.id);
@@ -60,9 +60,17 @@ export async function GET(req: NextRequest) {
       ? await getBillingHistory(user.id)
       : [];
 
+    // Bought credit packs (never expire, spent before the monthly allowance)
+    const { data: profile } = await supabase
+      .from('user_profiles')
+      .select('ai_credits_purchased')
+      .eq('id', user.id)
+      .maybeSingle();
+
     return NextResponse.json({
       subscription,
       billingHistory,
+      purchasedCredits: profile?.ai_credits_purchased ?? 0,
     });
   } catch (error) {
     logger.error('Get subscription error:', error);

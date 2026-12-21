@@ -10,7 +10,7 @@ that replaces the old one) — never as a side effect of another task.
 Every entry below is backed by `CLAUDE.md`, a code comment or a commit message. Where the reason was never
 written down, the entry says "Why: not recorded — inferred: …".
 
-How to add an entry: copy the template, use the next free number (**D-036**, then bump this), keep it short and plain. When a decision is
+How to add an entry: copy the template, use the next free number (**D-038**, then bump this), keep it short and plain. When a decision is
 replaced, don't delete the old entry — add "**Replaced by D-NNN**" to its title line and write the new one.
 
 ```
@@ -270,3 +270,17 @@ Names: the posting provider **LATE** (getlate.dev) is now called **Zernio**; sam
 - **Why:** agents treated every doc in the root as current, and many were wrong or dangerous to re-run (commit 87d1664, `docs/archive/README.md`).
 - **Don't:** follow instructions from `docs/archive/`, run its SQL or scripts, or move files back to the root. Copy anything still true into a living doc instead.
 - **Where:** `docs/archive/`
+
+### D-036: The middleware never login-checks API routes; every API route checks access itself
+- **Date:** 2026-12-21 (made explicit; it has worked this way since rate limiting was added to the middleware)
+- **Decision:** `src/middleware.ts` only rate-limits `/api/...` requests. Login redirects apply to pages only (`requiresLoginSession` in `src/lib/publicRoutes.ts`). Each API route checks access itself: `requireAuth`/`requireClientOwnership` (`src/lib/authHelpers.ts`), a portal/approval/report share token, `rejectUnauthorizedCron`, or a webhook signature.
+- **Why:** signed-out callers depend on it: approval-link clients (`/api/approval-sessions/*`), the portal, shared previews, Zernio's OAuth callbacks and webhooks, Stripe and GitHub Actions. The old code reached the same result by accident (the rate limiter returned before the login check), and the lists of "public API routes" it kept were never used. Checked by running the app on 2026-12-21: signed-out API calls reach their routes, which answer 401 themselves.
+- **Don't:** add a login/session check for `/api/` in the middleware (it would break approval links and webhooks), or write an API route without its own access check (see B-056).
+- **Where:** `src/middleware.ts`, `src/lib/publicRoutes.ts` (+ test), `src/lib/authHelpers.ts`
+
+### D-037: Bought AI credits live in `user_profiles`, recorded once per Stripe checkout
+- **Date:** 2026-12-21
+- **Decision:** Credit packs add to `user_profiles.ai_credits_purchased` via `apply_ai_credit_purchase` (migrations/043), which records the Stripe checkout id in `ai_credit_purchases` first. Bought credits never expire and are spent before the monthly allowance. Credit maths lives in `src/lib/aiCredits.ts`.
+- **Why:** `subscriptions.max_ai_credits_per_month` is overwritten by every Stripe plan update, so packs stored there disappeared (B-054). Stripe re-sends webhooks, so adding credits must be safe to repeat.
+- **Don't:** add bought credits to `subscriptions`, or add credits anywhere except through `addPurchasedCredits`. Don't catch-and-ignore a failed top-up: the webhook must answer 500 so Stripe retries.
+- **Where:** `src/lib/subscriptionHelpers.ts`, `src/app/api/stripe/webhook/route.ts`, `src/lib/subscriptionMiddleware.ts`, `src/lib/aiCredits.ts`

@@ -81,9 +81,9 @@ flowchart LR
    - writes a `sent` row to `post_versions` (`recordPostEvent`, `src/lib/postHistory.ts`);
    - inserts a `scheduled_posts` row (`post_id`, `late_post_id`, `account_ids`, `scheduled_time`). This is the
      list of every Zernio post made from one calendar post; `zernioPostIdsForPost` reads it to move/delete them all.
-   - Other paths that send to Zernio: `/api/autopilot/plans/[planId]/publish` (sets `late_post_id`/`late_status`
-     but does **not** write `sent_caption`, `scheduled_posts` or a `sent` history row) and the legacy
-     `/api/publishViaLate` (no caller found).
+   - Content Agent posts take the same path: the agent's confirm step puts them on the calendar as drafts
+     (`/api/autopilot/plans/[planId]/confirm`), and they're sent with Schedule. (Its old "publish now" route,
+     which skipped these records, was deleted on 2026-12-21.) The legacy `/api/publishViaLate` has no caller (B-004).
 5. **Published.** Zernio publishes on its own schedule; the app does not get a "published" callback for posts.
    `zernioPostState` (`src/lib/lateReschedule.ts`) asks Zernio when it needs to know.
 6. **Results come back.** `src/lib/analytics/store.ts` pulls Zernio analytics into `client_analytics`
@@ -186,21 +186,24 @@ flowchart LR
    auth trigger no longer creates a free subscription; the `subscriptions` row is created by the webhook /
    `/api/stripe/callback`.
 2. **Stripe webhook** `/api/stripe/webhook` (`src/app/api/stripe/webhook/route.ts`):
-   - `checkout.session.completed` → `upsertSubscription` (tier limits) or, for a credit pack
-     (`metadata.type`), `addPurchasedCredits`;
+   - `checkout.session.completed` → `upsertSubscription` (tier limits) or, for a paid credit pack
+     (`metadata.type = credit_purchase`), `addPurchasedCredits` (also on `checkout.session.async_payment_succeeded`);
    - `customer.subscription.created/updated/deleted` → `upsertSubscription` / status update;
    - `invoice.paid` → `resetMonthlyUsage` + `billing_history` row; `invoice.payment_failed` → status.
    All writes go through `src/lib/subscriptionHelpers.ts` (service role).
-3. **Spending credits:** routes call `checkAICreditsPermission` before AI work and `trackAICreditUsage`
-   after (`src/lib/subscriptionMiddleware.ts`). It spends `user_profiles.ai_credits_purchased` first, then
-   adds to `subscriptions.ai_credits_used_this_month`, and logs a row in `ai_credit_usage`.
-4. **Known mismatch (verify before touching billing):** buying a credit pack adds to
-   `subscriptions.max_ai_credits_per_month` (`addPurchasedCredits`), but spending looks at
-   `user_profiles.ai_credits_purchased`, which no code ever increases. `upsertSubscription` on later
-   subscription events also resets `max_ai_credits_per_month` to the tier limit, which would drop bought credits.
-5. The browser reads `subscriptions` and `user_profiles` directly for the credit meter
-   (`src/lib/contexts/CreditsContext.tsx`, `src/components/Sidebar.tsx`, `PlanBadge.tsx`), so those tables'
-   RLS matters.
+3. **Buying credits:** `addPurchasedCredits` calls the SQL function `apply_ai_credit_purchase` (migrations/043): it
+   inserts the Stripe checkout id into `ai_credit_purchases` and, only if that row is new, adds the pack to
+   `user_profiles.ai_credits_purchased`. A re-sent webhook changes nothing. If it fails the webhook answers 500 and
+   Stripe retries. Until 043 is run, the code adds to `ai_credits_purchased` directly (no re-send protection).
+   Never store bought credits in `subscriptions`: `upsertSubscription` resets `max_ai_credits_per_month` on every
+   plan update (B-054, D-037).
+4. **Spending credits:** routes call `checkAICreditsPermission` before AI work and `trackAICreditUsage`
+   after (`src/lib/subscriptionMiddleware.ts`). `splitCreditSpend` (`src/lib/aiCredits.ts`) takes bought credits
+   first and charges the rest to `subscriptions.ai_credits_used_this_month`; a row goes in `ai_credit_usage`.
+5. **Showing credits:** `creditBalance` (`src/lib/aiCredits.ts`) = monthly remaining + bought. The browser reads
+   `subscriptions` and `user_profiles` directly (`src/lib/contexts/CreditsContext.tsx`, `ContentAgentPanel.tsx`,
+   `Sidebar.tsx`, `PlanBadge.tsx`), so those tables' RLS matters; the billing page gets `purchasedCredits` from
+   `/api/stripe/subscription`.
 6. Trials: `/api/cron/check-trial-expiry` (daily) uses the `trial_*` columns from migration 002.
 
 ### 1.7 Media and uploads
@@ -267,9 +270,10 @@ that cron in `.github/workflows/`).
 
 | Table | Holds | Key columns | Written by | Read by |
 |---|---|---|---|---|
-| `user_profiles` | One row per agency user (id = `auth.users.id`) | `email`, `full_name`, `company_name`, `ai_credits_purchased`, `checklist_*` (006/007) | Sign-up trigger `handle_new_user` (archive SQL, unverified it is live), `lib/onboardingHelpers.ts`, `/api/user/*`, `lib/subscriptionMiddleware.ts` | `lib/contexts/CreditsContext.tsx`, `lib/postHistory.ts` (actor names), `lib/commentNotifications.ts`, settings pages |
+| `user_profiles` | One row per agency user (id = `auth.users.id`) | `email`, `full_name`, `company_name`, `ai_credits_purchased` (bought credits, never expire), `checklist_*` (006/007) | Sign-up trigger `handle_new_user` (archive SQL, unverified it is live), `lib/onboardingHelpers.ts`, `/api/user/*`, `lib/subscriptionMiddleware.ts` | `lib/contexts/CreditsContext.tsx`, `lib/postHistory.ts` (actor names), `lib/commentNotifications.ts`, settings pages |
 | `subscriptions` | Plan, Stripe ids, limits and monthly usage per user | `user_id`, `stripe_customer_id`, `subscription_tier`, `subscription_status`, `max_ai_credits_per_month`, `ai_credits_used_this_month`, `trial_*` | `lib/subscriptionHelpers.ts` (from `/api/stripe/webhook`, `/callback`), `lib/subscriptionMiddleware.ts`, `/api/cron/check-trial-expiry` | `lib/subscriptionMiddleware.ts` (permission checks), browser components (`Sidebar`, `PlanBadge`, `CreditsContext`), `supabase/functions/generate-plan` |
 | `billing_history` | Paid invoices | `user_id`, `stripe_invoice_id`, `amount_paid`, `status`, `paid_at` | `createBillingRecord` (`lib/subscriptionHelpers.ts`) on `invoice.paid` | `getBillingHistory` |
+| `ai_credit_purchases` | One row per bought credit pack (Stripe checkout), so a pack is added once (043) | `stripe_checkout_session_id` (key), `user_id`, `credits`, `amount_total`, `currency` | `apply_ai_credit_purchase` via `addPurchasedCredits` (`lib/subscriptionHelpers.ts`) | Nothing in code yet (support/audit) |
 | `ai_credit_usage` | Log of every credit spent | `user_id`, `client_id`, `action_type`, `credits_used`, `credit_type`, `metadata` (029) | `trackAICreditUsage` (`lib/subscriptionMiddleware.ts`) | Nothing in code (log only) |
 
 ### Clients and brand
@@ -400,8 +404,9 @@ and if they exist, write a migration that documents them (`CREATE TABLE IF NOT E
 | `assign_freemium_tier_to_new_users()` | trigger on `auth.users` (name not recorded) | No-op since 022 (subscriptions now come from Stripe) | 004, 005, 022 |
 | `handle_new_user()` / `on_auth_user_created` | `auth.users` insert | Creates the `user_profiles` row (unverified that this is the live version) | archive `user-profiles-schema.sql`, `fix-signup-trigger-simple.sql` |
 | `purge_competitor_research_data(retention_days)` | RPC, service role only | Strips captions/images from reports older than 90 days, deletes cache older than 7 days | 040; called in `lib/competitor-research/run.ts` |
+| `apply_ai_credit_purchase(session_id, user_id, credits, amount_total, currency)` | RPC, service role only | Records a Stripe checkout in `ai_credit_purchases` and adds its credits to `user_profiles.ai_credits_purchased`, once; returns false for a repeat | 043; called by `addPurchasedCredits` (`lib/subscriptionHelpers.ts`) |
 
-`purge_competitor_research_data` is the only `.rpc()` call in the code.
+`purge_competitor_research_data` and `apply_ai_credit_purchase` are the only `.rpc()` calls in the code.
 
 ### Which Supabase client, and when RLS matters
 
@@ -504,6 +509,7 @@ files numbered 017.
 | 040 | `040-competitor-research-scale.sql` | `competitor_account_cache`, `research_api_usage`, queue columns, `purge_competitor_research_data()` | Assumed yes (not recorded before Dec 2026) |
 | 041 | `041-recover-approval-comments.sql` | Allows `portal_upload` comments; backfills lost feedback into `post_comments` | Assumed yes (not recorded before Dec 2026) |
 | 042 | `042-post-version-history.sql` | Version-history columns, `post_versions`, history trigger, new notification types | Assumed yes (not recorded before Dec 2026) |
+| 043 | `043-ai-credit-purchases.sql` | `ai_credit_purchases`, function `apply_ai_credit_purchase` (bought credits added once per checkout), makes sure `user_profiles.ai_credits_purchased` exists | **Not yet — run by hand** |
 
 Tables older than 001 (`clients`, `projects`, `posts`, `calendar_*`, `scheduled_posts`, `subscriptions`,
 `user_profiles`, `client_uploads`, approval tables, tags…) were made with the loose SQL files now in

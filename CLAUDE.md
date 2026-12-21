@@ -17,6 +17,8 @@ the code, fix the doc in the same change.
 | `docs/CHANGELOG.md` | You need recent history | Any user-visible change or fix: one plain-English line |
 
 - Reuse before you write: search for an existing helper before adding a new one.
+- Every API route checks access itself (`requireAuth`/`requireClientOwnership`, a share token, the cron secret or a
+  webhook signature): the middleware only rate-limits `/api/` (docs/DECISIONS.md D-036). A route without a check is open to anyone.
 - `docs/archive/` is old notes, SQL and scripts kept for reference. Often wrong: never follow it as
   current, never run anything from it. Setup guides that are still current live in `docs/setup/`.
 - Feature rules stay in the sections below. Keep this file to rules; put detail in `docs/`.
@@ -73,8 +75,8 @@ the whole codebase (and Vercel env vars).
   `src/lib/returnPath.ts`). It forwards signed-in users to the dashboard and
   shows the result to browsers without a session (e.g. the Instagram/Facebook
   in-app browser), so connecting an account never ends on the login screen.
-  Keep it that way for any new platform callback, and keep both callbacks and
-  `/oauth/complete` in the middleware's public lists (`src/lib/publicRoutes.ts`, pinned by its test).
+  Keep it that way for any new platform callback, and keep `/oauth/complete` in the public pages list
+  (`src/lib/publicRoutes.ts`, pinned by its test). The callbacks are API routes, which the middleware never login-checks.
 - Accounts are named with `src/lib/socialAccounts.ts` (Zernio sends `displayName`/`username`, not `name`):
   overview tiles, `/connect-platforms`, calendar Schedule buttons, the post modal, Content Suite and approval emails.
   A client can have two accounts on one platform, so select/schedule by account `_id`, never by platform.
@@ -181,7 +183,7 @@ the whole codebase (and Vercel env vars).
 - Monthly client reports: `client_reports` (migrations/035-client-reports.sql), built by
   `src/lib/analytics/reports.ts` (month totals from Zernio, the month's posts from the snapshot, an
   AI-written plain-English summary), frozen per month with a `share_token`. Public page
-  `/report/[token]` + `/api/reports/[token]` (in the middleware's public lists in `src/lib/publicRoutes.ts`, noindex), printable
+  `/report/[token]` + `/api/reports/[token]` (`/report/` is a public page prefix in `src/lib/publicRoutes.ts`; the API checks the token; noindex), printable
   to PDF. Agency UI: "Monthly reports" card on the Analytics page. `/api/cron/monthly-reports` builds
   last month's for every connected client on the 1st and sends a `monthly_report_ready` notification.
 
@@ -211,7 +213,7 @@ the whole codebase (and Vercel env vars).
   (`syncAdThread`); tracked ad posts re-sync with every comments refresh. Ads can also be added by pasting a
   Facebook post link/ID (`/api/clients/[clientId]/comments/ad-posts`). Zernio's own ad listing (`platform=metaads`,
   `/v1/ads/...`) needs a Meta Ads connection, which the app doesn't have.
-- Cron routes are public at the middleware (`/api/cron/` in `src/lib/publicRoutes.ts`) and guarded by `rejectUnauthorizedCron`
+- Cron routes, like all API routes, aren't login-checked by the middleware; they're guarded by `rejectUnauthorizedCron`
   (`src/lib/cronAuth.ts`): production requires `CRON_SECRET`.
 
 ## Competitor Research
@@ -248,7 +250,7 @@ the whole codebase (and Vercel env vars).
   (`posts-by-token` returns each post's thread). Written approval feedback must go there via
   `recordFeedbackComment` (`src/lib/postComments.ts`) — `client_feedback` and `post_approvals.client_comments`
   are single values that later status changes overwrite, so feedback saved only there goes missing.
-- Footer "Stop these emails" → public `/api/approval-watchers/unsubscribe` (token; in the middleware's public list, `src/lib/publicRoutes.ts`).
+- Footer "Stop these emails" → public `/api/approval-watchers/unsubscribe` (checks its token itself).
 
 ## Post version history and "sent with this copy"
 

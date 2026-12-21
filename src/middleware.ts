@@ -3,16 +3,18 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { simpleRateLimitMiddleware } from './lib/simpleRateLimit';
 import { safeReturnPath } from './lib/returnPath';
-import { isPublicPath } from './lib/publicRoutes';
+import { requiresLoginSession } from './lib/publicRoutes';
 // NOTE: CSRF protection removed from middleware - causes Edge Runtime errors with crypto module
 // CSRF protection should be implemented at the API route level instead
 // import { enhancedCSRFProtection } from './lib/csrfProtection';
 
 export async function middleware(req: NextRequest) {
-  // Apply rate limiting to API routes first
-  const rateLimitResponse = await simpleRateLimitMiddleware(req);
-  if (rateLimitResponse) {
-    return rateLimitResponse;
+  // API routes: rate limit only, no login check here. Every API route checks access itself
+  // (Bearer token via src/lib/authHelpers.ts, portal/approval/report share token, cron secret
+  // or webhook signature), and signed-out clients on approval links, the portal and shared
+  // previews rely on that. A login redirect here would break them. See docs/DECISIONS.md.
+  if (req.nextUrl.pathname.startsWith('/api/')) {
+    return (await simpleRateLimitMiddleware(req)) ?? NextResponse.next();
   }
 
   // CSRF protection disabled in middleware - implement at API route level if needed
@@ -47,7 +49,7 @@ export async function middleware(req: NextRequest) {
   const pathname = req.nextUrl.pathname;
 
   // If it's a public route, allow access
-  if (isPublicPath(pathname)) {
+  if (!requiresLoginSession(pathname)) {
     // Redirect authenticated users away from auth pages to dashboard
     // Only redirect if we have a valid session with a user
     if (session?.user && (pathname === '/auth/login' || pathname === '/auth/signup')) {

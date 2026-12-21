@@ -10,7 +10,7 @@ This file lists known problems and past bugs. For each one it records what peopl
 - **Fixing a bug?** Add or update an entry in the same change (same commit) as the fix. Fill in all five fields and give the real cause. If nobody knows the cause, write "Cause: not recorded".
 - **Fixed something listed under Open?** Move the entry to "Fixed bugs", keep its number, and set the Status to `Fixed YYYY-MM-DD (commit abc1234)`.
 - **Changing code in a fragile area** (see the table at the end)? Read the matching entries and their "Don't re-break" lines before you start.
-- Numbers never change. A new entry takes the next free number: **B-054**.
+- Numbers never change. A new entry takes the next free number: **B-057**.
 - "Zernio" and "LATE" mean the same posting service (see CLAUDE.md). The code still says LATE.
 
 Template:
@@ -30,13 +30,6 @@ Template:
 
 Every Open item below was checked against the code on 2026-12-21. "Limitation" means a rule set by Zernio, Meta or another outside service that the app has to work around. Code changes can't remove those.
 
-### B-001: Approval links, video playback and uploads can fail with "Too many requests"
-- **Status:** Open (found by reading the code, not reproduced)
-- **Symptom:** Expected: a client approving more than about 10 posts in 15 minutes from an approval link, a board full of videos, or someone uploading lots of photos in a row could get errors, black videos or failed uploads.
-- **Cause:** `src/lib/simpleRateLimit.ts` puts any `/api/...` path missing from `routePatterns` in the `public` tier, which allows **10 requests per 15 minutes**. Requests are counted per user when they carry a Bearer token, and otherwise per IP address. These folders are still missing from the list: `/api/approval-sessions` (on the approval link page, every approve/reject is a POST there with no token in the URL, so it's counted per IP), `/api/media` (`/api/media/playable`, used by every video player), `/api/upload-presigned-url` (called once per upload, without a Bearer token; when it fails, `src/lib/blobUpload.ts` falls back to a server upload that can't take files over ~4.5MB), `/api/upload-image`, `/api/client-uploads`, `/api/board-background`, `/api/approval-watchers`, `/api/user`, `/api/preview-share`, `/api/admin`. The counts live in memory on each server instance, so whether someone hits the limit depends on which instance answers them. That makes the failures look random.
-- **Fix:** Not fixed. Add these prefixes to `routePatterns`: approval links and media need a generous tier, and the dashboard routes should use `authenticated`.
-- **Don't re-break:** Every new folder under `src/app/api/` needs a line in `routePatterns`. If it doesn't get one, it silently falls into the 10-per-15-minutes tier. The same bug was fixed before (see B-034).
-
 ### B-002: Type errors and lint errors don't stop a deploy
 - **Status:** Open (risk), partly covered since 2026-12-21
 - **Symptom:** Bugs that TypeScript would catch (a misspelled variable, a field that no longer exists) still go live.
@@ -54,8 +47,8 @@ Every Open item below was checked against the code on 2026-12-21. "Limitation" m
 ### B-004: Old, unused publishing routes still exist and don't follow today's rules
 - **Status:** Open (risk; nothing in the UI calls them today)
 - **Symptom:** None yet. If one of them were wired back up, posts would go to Zernio without the stale-caption check, the Facebook caption swap or the "who sent it" record, and some of the Zernio post ids saved would be empty.
-- **Cause:** These routes are left over from older versions: `src/app/api/autopilot/plans/[planId]/publish/route.ts`, `src/app/api/publishViaLate/route.ts`, `src/app/api/publishToMeta/route.ts`, `src/app/api/schedulePost/route.ts` (its only caller, `src/lib/store.ts`, isn't imported anywhere), `src/app/api/late/delete-post/route.ts` and `src/app/api/late/route.ts`. For example, the Content Agent publish route reads the post id as `data.id || data.postId`, but Zernio returns `{ post: { _id } }` (the same bug as B-027). It also uploads media through Zernio's direct upload, which is capped at ~4.5MB (B-019).
-- **Fix:** Not fixed. Delete these routes, or rebuild them on `/api/late/schedule-post` and `src/lib/lateReschedule.ts`.
+- **Cause:** These routes are left over from older versions: `src/app/api/publishViaLate/route.ts`, `src/app/api/publishToMeta/route.ts`, `src/app/api/schedulePost/route.ts` (its only caller, `src/lib/store.ts`, isn't imported anywhere), `src/app/api/late/delete-post/route.ts` and `src/app/api/late/route.ts`. The Content Agent's old "publish now" route (`src/app/api/autopilot/plans/[planId]/publish`) was one of them: it skipped the sent caption, the `scheduled_posts` row and the history entry, read the wrong Zernio post id field (B-027) and used the ~4.5MB direct upload (B-019). It had no caller (Content Agent posts go to the calendar as drafts and are sent with Schedule), and was deleted on 2026-12-21.
+- **Fix:** Partly: the Content Agent publish route was deleted 2026-12-21. For the rest, check for callers, then delete them or rebuild them on `/api/late/schedule-post` and `src/lib/lateReschedule.ts`.
 - **Don't re-break:** Anything that publishes must go through `/api/late/schedule-post`, or at least reuse `withFacebookCaptions`, `actorStamp` and the `post._id` parsing.
 
 ### B-005: Some post changes show as "Unknown" in post history
@@ -75,8 +68,8 @@ Every Open item below was checked against the code on 2026-12-21. "Limitation" m
 ### B-007: Credit badge would show wrong numbers if it were switched back on
 - **Status:** Open (dormant)
 - **Symptom:** None today, because the badge is commented out in `src/components/TopBar.tsx`.
-- **Cause:** `src/lib/contexts/CreditsContext.tsx` assumes every plan gets 10 credits a month (`monthlyCap = 10`) instead of reading `max_ai_credits_per_month`. `src/components/CreditBadge.tsx` reads a `breakdown` field that the context doesn't provide.
-- **Fix:** Not fixed. Read the real cap before turning the badge back on. The server-side check (`src/lib/subscriptionMiddleware.ts`) is correct.
+- **Cause:** `src/components/CreditBadge.tsx` reads a `breakdown` field that `src/lib/contexts/CreditsContext.tsx` doesn't provide. (The context used to assume 10 credits a month for every plan; since 2026-12-21 it reads `max_ai_credits_per_month` through `creditBalance` in `src/lib/aiCredits.ts`.)
+- **Fix:** Partly. Add `breakdown` (or drop it from the badge) before turning the badge back on.
 - **Don't re-break:** Credit numbers shown to users must come from the same values the server checks (see B-036).
 
 ### B-008: Instagram captions can't be edited after a post is published
@@ -114,9 +107,37 @@ Every Open item below was checked against the code on 2026-12-21. "Limitation" m
 - **Fix:** Routes should detect a missing table or column and show a clear setup message (look for `isMissingSchema` in existing code).
 - **Don't re-break:** Each migration says in its header that it must be run by hand. Tell the owner which migration to run whenever you add one.
 
+### B-055: Credit packs bought before 2026-12-21 may be missing from customers' balances
+- **Status:** Open (needs a person to check). Fixed for new purchases, see B-054
+- **Symptom:** A customer bought a credit pack, but now has fewer credits than they paid for.
+- **Cause:** Before B-054, packs were added to `subscriptions.max_ai_credits_per_month`, which the next plan update from Stripe (`upsertSubscription`) resets to the plan's allowance. The app never recorded which checkouts were credit packs.
+- **Fix:** Not fixed, because it needs the payment records. In the Stripe dashboard, list one-time payments with metadata `type = credit_purchase` (the `credits` metadata is the pack size), then add each affected customer's packs to `user_profiles.ai_credits_purchased` by hand. After that, `max_ai_credits_per_month` can be put back to the plan's allowance for those customers.
+- **Don't re-break:** See B-054.
+
+### B-056: The portal-step notification route doesn't check who is calling
+- **Status:** Open (security, low risk)
+- **Symptom:** None seen. Anyone who knows a portal party's id (a random UUID) and a post id could make the app send that party a "your turn to review" notification.
+- **Cause:** `src/app/api/notifications/send/route.ts` has no access check. Other routes call it over HTTP without credentials (`src/app/api/portal/approve-step/route.ts`, `src/app/api/posts/[postId]/resubmit/route.ts`), so adding a normal login check would break them.
+- **Fix:** Not fixed. Move the sending code into a `src/lib` function, have those routes call it directly, and add an access check to the route (or delete it if nothing else uses it).
+- **Don't re-break:** Every API route must check access itself. The middleware doesn't (D-036).
+
 ---
 
 ## 2. Fixed bugs (newest first)
+
+### B-054: Bought AI credits could disappear, and spends that ran past them were undercharged
+- **Status:** Fixed 2026-12-21. Needs `migrations/043-ai-credit-purchases.sql` run in Supabase for re-send protection
+- **Symptom:** Customers who bought a credit pack could lose those credits later, usually around their plan's renewal. The billing page and the Content Agent never showed bought credits.
+- **Cause:** `addPurchasedCredits` (`src/lib/subscriptionHelpers.ts`) added packs to `subscriptions.max_ai_credits_per_month`, which every Stripe plan update resets to the plan's allowance. Spending used a different field (`user_profiles.ai_credits_purchased`) that nothing ever increased. A failed top-up was logged and the webhook still answered 200, so Stripe never retried. Spending took bought credits first but dropped the rest: a 5-credit run with 2 bought credits left cost 2 in total. `CreditsContext` assumed 10 monthly credits for every plan.
+- **Fix:** Packs now go to `user_profiles.ai_credits_purchased` through `apply_ai_credit_purchase` (migration 043), which records each Stripe checkout once in `ai_credit_purchases`, so a re-sent webhook can't add a pack twice. Failures make the webhook answer 500 so Stripe retries. Only paid checkouts add credits (`checkout.session.async_payment_succeeded` covers delayed payments). Spending splits with `splitCreditSpend`, and balances use `creditBalance` (both in `src/lib/aiCredits.ts`, tested): the billing page (via `/api/stripe/subscription`'s `purchasedCredits`), the Content Agent and `CreditsContext`. Credits bought before this fix: see B-055.
+- **Don't re-break:** Never store bought credits in `subscriptions`: Stripe updates overwrite it. Any credit number shown to users must include bought credits.
+
+### B-001: Portal, approval links, videos and uploads failed with "Too many requests" (429)
+- **Status:** Fixed 2026-12-21. Earlier rounds: B-034
+- **Symptom:** Clients in the portal got errors when approving, commenting or uploading, usually a few minutes after opening it. Approval links, video players and uploads failed now and then, seemingly at random.
+- **Cause:** Three problems in `src/lib/simpleRateLimit.ts`. (1) The portal tier allowed 20 requests an hour, but since 2026-12-08 the portal polls `/api/portal/changes` every 10 seconds, so it used that up in about 3 minutes. (2) Folders missing from `routePatterns` (`/api/approval-sessions`, `/api/media`, `/api/upload-presigned-url` and about 10 more) fell into the 10-per-15-minutes `public` tier. (3) A broken "did the settings change?" check wiped the count on almost every request, so limits mostly didn't apply. But for the few visitors whose window happened to start just after a round number, the full strict limit did apply, which is why the failures looked random.
+- **Fix:** Limits sized for real use (portal and approval links 600 per 15 min, video/file streaming 2000 per 15 min, AI 100 an hour). Any route not listed now gets the signed-in tier instead of the strict one, and prefixes match whole path segments (`/api/media` no longer catches `/api/media-gallery`). Each count remembers its window, so counting works. Pinned by `src/lib/simpleRateLimit.test.ts`.
+- **Don't re-break:** Only give a route the `public` tier if anyone can spam it (the contact form). Anything that polls needs a tier that covers polling for an hour plus normal use (see the test).
 
 ### B-013: Moving or deleting a scheduled post failed, or left copies behind on Zernio
 - **Status:** Fixed 2026-12-21 (commits fcbd21f, 5971dc6)
@@ -266,11 +287,11 @@ Every Open item below was checked against the code on 2026-12-21. "Limitation" m
 - **Don't re-break:** Check whether media is a video (`src/lib/videoUtils.ts`) before rendering it. Never put a video URL in an `<img>`.
 
 ### B-034: Normal app use hit "Too many requests" (429)
-- **Status:** Fixed 2026-09-04 (commit 102eda9). Earlier: 643c882 (2025-12-15). **Partly still open, see B-001**
+- **Status:** Fixed 2026-09-04 (commit 102eda9). Earlier: 643c882 (2025-12-15). Finished by B-001
 - **Symptom:** Tagging posts, loading the calendar or logging in failed with 429.
 - **Cause:** In `src/lib/simpleRateLimit.ts`, dashboard routes fell into the `public` tier (10 requests per 15 minutes), and the `authenticated` tier was 100 per 15 minutes.
 - **Fix:** Added many `/api/...` prefixes to `routePatterns`, raised `authenticated` to 1000 per 15 minutes, and counted requests per user from the JWT.
-- **Don't re-break:** Every new API folder needs an entry in `routePatterns`.
+- **Don't re-break:** See B-001: unlisted routes now default to the signed-in tier.
 
 ### B-035: Stripe billing dates were missing
 - **Status:** Fixed 2026-08-16 (commit 0300b88). Leftover: B-003
@@ -421,7 +442,7 @@ These parts of the app have been fixed most often. After changing anything here,
 | Uploads and media | Vercel's 4.5MB body limit, HEVC video, carousels, `blob:` URLs | `src/lib/blobUpload.ts`, `src/app/api/upload-presigned-url/route.ts`, `src/app/api/portal/upload/route.ts`, `src/components/VideoThumbnail.tsx`, `src/lib/playableVideo.ts` | Upload a 20MB photo, an iPhone video and a 5-photo carousel. View them in the portal on a Windows browser (B-018, B-033, B-037, B-039) |
 | AI credits and billing | UI and server computing credits differently, Stripe API changes, missed webhooks | `src/lib/subscriptionMiddleware.ts`, `src/lib/subscriptionHelpers.ts`, `src/app/api/stripe/webhook/route.ts`, `src/lib/autopilot-agent/constants.ts` | Credits shown = credits the server allows. A run costs what the panel said. Renewal resets usage (B-025, B-036, B-035) |
 | OpenAI calls | Each model family accepts different parameters, plus rate limits | `src/lib/openaiParams.ts`, `src/app/api/ai/route.ts`, `src/lib/autopilot-agent/loop.ts` | Caption chat and one Content Agent run on the configured `OPENAI_MODEL` (B-022, B-029) |
-| Rate limiting | New API folders default to 10 requests per 15 minutes | `src/lib/simpleRateLimit.ts` | Every `src/app/api/*` folder has a `routePatterns` entry (B-001, B-034) |
+| Rate limiting | Limits too low for polling pages; counts are per server instance | `src/lib/simpleRateLimit.ts` | `npm test` (`simpleRateLimit.test.ts`); a page that polls stays well inside its tier (B-001, B-034) |
 | Timezones | Server runs in UTC; clients are in many zones | `schedule-post`, `src/lib/lateReschedule.ts`, `src/lib/timezones.ts` | Schedule for a client in a different timezone and compare the time in Zernio (B-042) |
 | Database migrations | Run by hand; ids typed differently in production (`scheduled_posts.client_id` is text) | `migrations/` | Tell the owner which migration to run. The route handles a missing table (B-012, B-017) |
 | Build settings | Type and lint errors are ignored, so broken code can ship | `next.config.ts` | Run `npx tsc --noEmit` and compare the error count before and after your change (B-002) |

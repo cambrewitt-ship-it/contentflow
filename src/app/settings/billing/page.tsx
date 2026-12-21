@@ -65,6 +65,7 @@ export default function BillingSettingsPage() {
   const { getAccessToken } = useAuth();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [billingHistory, setBillingHistory] = useState<BillingRecord[]>([]);
+  const [purchasedCredits, setPurchasedCredits] = useState(0);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
@@ -91,6 +92,7 @@ export default function BillingSettingsPage() {
       if (response.ok) {
         setSubscription(data.subscription);
         setBillingHistory(data.billingHistory || []);
+        setPurchasedCredits(data.purchasedCredits ?? 0);
       }
     } catch (error) {
       console.error('Failed to fetch subscription:', error);
@@ -175,6 +177,7 @@ export default function BillingSettingsPage() {
                  data.subscription.subscription_status === 'trialing')) {
               setSubscription(data.subscription);
               setBillingHistory(data.billingHistory || []);
+              setPurchasedCredits(data.purchasedCredits ?? 0);
               if (pollInterval) clearInterval(pollInterval);
               return;
             }
@@ -182,6 +185,7 @@ export default function BillingSettingsPage() {
             // Update state even if still freemium (to show latest data)
             setSubscription(data.subscription);
             setBillingHistory(data.billingHistory || []);
+            setPurchasedCredits(data.purchasedCredits ?? 0);
           }
         } catch (error) {
           console.error('Failed to poll subscription:', error);
@@ -575,7 +579,12 @@ export default function BillingSettingsPage() {
                   subscription.max_ai_credits_per_month -
                     subscription.ai_credits_used_this_month
                 )}{' '}
-                credits remaining
+                monthly credits remaining
+              </p>
+            )}
+            {purchasedCredits > 0 && (
+              <p className="text-sm text-gray-600 mt-1">
+                + {purchasedCredits} bought credits (never expire, used first)
               </p>
             )}
           </div>

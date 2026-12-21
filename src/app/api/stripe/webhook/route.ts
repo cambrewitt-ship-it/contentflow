@@ -12,6 +12,7 @@ import {
   resetMonthlyUsage,
 } from '@/lib/subscriptionHelpers';
 import { getCreditPackageByPriceId } from '@/lib/creditPackages';
+import { creditsFromCheckoutMetadata } from '@/lib/aiCredits';
 import logger from '@/lib/logger';
 
 // Force dynamic rendering - prevents static generation at build time
@@ -48,6 +49,13 @@ export async function POST(req: NextRequest) {
       case 'checkout.session.completed': {
         const session = event.data.object as Stripe.Checkout.Session;
         await handleCheckoutCompleted(session);
+        break;
+      }
+
+      case 'checkout.session.async_payment_succeeded': {
+        // A delayed payment for a credit pack went through (only sent if enabled in Stripe)
+        const session = event.data.object as Stripe.Checkout.Session;
+        if (session.metadata?.type === 'credit_purchase') await handleCheckoutCompleted(session);
         break;
       }
 
@@ -110,18 +118,23 @@ async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
 
   // Handle credit purchases (one-time payments)
   if (purchaseType === 'credit_purchase') {
-    const credits = session.metadata?.credits;
-
-    if (credits) {
-      try {
-        await addPurchasedCredits(userId, parseInt(credits, 10));
-        logger.info(`✅ Added ${credits} credits to user ${userId} from purchase`);
-      } catch (error) {
-        logger.error('Failed to add purchased credits:', error);
-      }
-    } else {
-      logger.error('Credits not found in session metadata for credit purchase');
+    const credits = creditsFromCheckoutMetadata(session.metadata?.credits);
+    if (!credits) {
+      logger.error('Credits not found in session metadata for credit purchase', { sessionId: session.id });
+      return;
     }
+    if (session.payment_status === 'unpaid') {
+      // Delayed payment methods (bank debits) pay later: checkout.session.async_payment_succeeded adds them
+      logger.warn('Credit purchase checkout completed without payment yet', { sessionId: session.id, status: session.payment_status });
+      return;
+    }
+    // Throws on failure: the webhook answers 500 and Stripe retries (the purchase is applied once)
+    const applied = await addPurchasedCredits(userId, credits, {
+      checkoutSessionId: session.id,
+      amountTotal: session.amount_total,
+      currency: session.currency,
+    });
+    logger.info(applied ? `✅ Added ${credits} bought credits to user ${userId}` : `Credit purchase ${session.id} was already applied`);
     return; // Don't process subscription creation for credit purchases
   }
 

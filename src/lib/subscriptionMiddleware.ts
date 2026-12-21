@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { resetMonthlyUsageIfDue } from './subscriptionHelpers';
+import { splitCreditSpend } from './aiCredits';
 
 // Create Supabase client with service role for admin operations
 const supabaseAdmin = createClient(
@@ -400,28 +401,23 @@ export async function trackAICreditUsage(
     }
 
     const purchasedCredits = userProfile?.ai_credits_purchased ?? 0;
-    let creditType: 'purchased' | 'monthly' = 'monthly';
+    // Bought credits first; whatever they don't cover comes off this month's allowance
+    const { fromPurchased, fromMonthly } = splitCreditSpend(purchasedCredits, creditsUsed);
+    const creditType: 'purchased' | 'monthly' = fromPurchased > 0 ? 'purchased' : 'monthly';
     let updateError = null;
 
-    // Prioritize purchased credits: use them first if available
-    if (purchasedCredits > 0) {
-      // Decrement purchased credits
-      const newPurchasedCredits = Math.max(0, purchasedCredits - creditsUsed);
-
+    if (fromPurchased > 0) {
       const { error: purchaseError } = await supabaseAdmin
         .from('user_profiles')
-        .update({
-          ai_credits_purchased: newPurchasedCredits
-        })
+        .update({ ai_credits_purchased: purchasedCredits - fromPurchased })
         .eq('id', userId);
-
       if (purchaseError) {
         console.error('Error decrementing purchased credits:', purchaseError);
         updateError = purchaseError;
       }
-      creditType = 'purchased';
-    } else {
-      // No purchased credits available, use monthly credits
+    }
+
+    if (fromMonthly > 0) {
       const { data: subscription, error: subscriptionError } = await supabaseAdmin
         .from('subscriptions')
         .select('ai_credits_used_this_month')
@@ -430,20 +426,15 @@ export async function trackAICreditUsage(
 
       if (subscriptionError || !subscription) {
         console.error('Error fetching subscription for AI credit tracking:', subscriptionError);
-        return;
-      }
-
-      // Increment monthly usage
-      const { error: monthlyError } = await supabaseAdmin
-        .from('subscriptions')
-        .update({
-          ai_credits_used_this_month: subscription.ai_credits_used_this_month + creditsUsed
-        })
-        .eq('user_id', userId);
-
-      if (monthlyError) {
-        console.error('Error tracking monthly AI credit usage:', monthlyError);
-        updateError = monthlyError;
+      } else {
+        const { error: monthlyError } = await supabaseAdmin
+          .from('subscriptions')
+          .update({ ai_credits_used_this_month: subscription.ai_credits_used_this_month + fromMonthly })
+          .eq('user_id', userId);
+        if (monthlyError) {
+          console.error('Error tracking monthly AI credit usage:', monthlyError);
+          updateError = monthlyError;
+        }
       }
     }
 
@@ -461,7 +452,13 @@ export async function trackAICreditUsage(
       };
       const { error: insertError } = await supabaseAdmin
         .from('ai_credit_usage')
-        .insert({ ...usageRow, metadata: metadata || {} });
+        .insert({
+          ...usageRow,
+          metadata: {
+            ...(metadata || {}),
+            ...(fromPurchased > 0 && fromMonthly > 0 ? { from_purchased: fromPurchased, from_monthly: fromMonthly } : {}),
+          },
+        });
       if (insertError) {
         console.error('Error logging to ai_credit_usage table, retrying without metadata:', insertError);
         const { error: retryError } = await supabaseAdmin

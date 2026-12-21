@@ -1,10 +1,16 @@
 /**
- * Paths the middleware lets through without a login session (`src/middleware.ts`).
- * Everything else redirects to /auth/login when there is no session.
+ * Which paths the middleware (`src/middleware.ts`) sends to /auth/login when there is no
+ * login session.
  *
- * Keep social OAuth callbacks and `/oauth/complete` here (see CLAUDE.md, "Social account
- * connections"), and give every new public route its own check (token, secret or
- * signature). `src/lib/publicRoutes.test.ts` pins the important entries.
+ * - API routes (`/api/...`) are never login-checked by the middleware: each route checks
+ *   access itself (Bearer token, share token, cron secret or webhook signature). That is
+ *   what lets signed-out clients use approval links, the portal and shared previews, and
+ *   lets Zernio's OAuth callbacks and webhooks in.
+ * - Pages need a session unless they are listed below. Keep `/oauth/complete` here (see
+ *   CLAUDE.md, "Social account connections"). Token pages (portal, approval, report) check
+ *   their token through their API routes.
+ *
+ * `src/lib/publicRoutes.test.ts` pins the important cases.
  */
 
 // Exact page paths anyone can open
@@ -25,22 +31,6 @@ export const PUBLIC_PAGES = [
   '/oauth/complete', // Social OAuth result page (forwards signed-in users on)
 ];
 
-// API routes reachable without a login session; each checks its own token/secret/signature
-export const PUBLIC_API_PREFIXES = [
-  '/api/reports/', // Shared monthly client reports (share token, checked in the route)
-  '/api/portal/', // Client portal (uses token auth)
-  '/api/auth/',   // Auth endpoints
-  '/api/stripe/webhook', // Stripe webhooks
-  '/api/stripe/callback', // Stripe checkout callback (handles auth internally)
-  '/api/late/oauth-callback', // Social OAuth return from LATE (handles auth internally)
-  '/api/late/facebook-callback', // Facebook OAuth return from LATE
-  '/api/late/webhook', // Zernio (LATE) webhooks (HMAC signature, checked in the route)
-  '/api/cron/', // Scheduled jobs from GitHub Actions (CRON_SECRET, checked in each route)
-  '/api/ingest/', // Agent ingest (bearer token, checked in the route)
-  '/api/media/playable', // Browser-playable copies of uploaded videos (portal/approval viewers; own bucket only)
-  '/api/approval-watchers/unsubscribe', // "Stop these emails" link in approval update emails (token checked in the route)
-];
-
 // Page path prefixes anyone can open (token pages, shared reports, marketing)
 export const PUBLIC_PAGE_PREFIXES = [
   '/report/', // Shared monthly client reports
@@ -51,9 +41,11 @@ export const PUBLIC_PAGE_PREFIXES = [
 ];
 
 export function isPublicPath(pathname: string): boolean {
-  return (
-    PUBLIC_PAGES.includes(pathname) ||
-    PUBLIC_API_PREFIXES.some((prefix) => pathname.startsWith(prefix)) ||
-    PUBLIC_PAGE_PREFIXES.some((prefix) => pathname.startsWith(prefix))
-  );
+  return PUBLIC_PAGES.includes(pathname) || PUBLIC_PAGE_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
+/** True when the middleware must redirect a visitor without a login session to /auth/login. */
+export function requiresLoginSession(pathname: string): boolean {
+  if (pathname.startsWith('/api/')) return false;
+  return !isPublicPath(pathname);
 }

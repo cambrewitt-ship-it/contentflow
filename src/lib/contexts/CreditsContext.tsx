@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabaseClient';
+import { creditBalance } from '@/lib/aiCredits';
 
 interface CreditsContextType {
   credits: number;
@@ -47,7 +48,7 @@ export function CreditsProvider({ children }: { children: React.ReactNode }) {
       // Fetch from subscriptions table
       const { data: subscription, error: subError } = await supabase
         .from('subscriptions')
-        .select('ai_credits_used_this_month')
+        .select('ai_credits_used_this_month, max_ai_credits_per_month')
         .eq('user_id', user.id)
         .maybeSingle();
 
@@ -67,12 +68,15 @@ export function CreditsProvider({ children }: { children: React.ReactNode }) {
         console.error('❌ Profile error:', profileError);
       }
 
-      // Calculate credits (default monthly cap is 10 unless you fetch/determine a different limit)
       const usedThisMonth = subscription?.ai_credits_used_this_month ?? 0;
-      const purchased = profile?.ai_credits_purchased ?? 0;
-      const monthlyCap = 10; // TODO: fetch from plan/subscription if dynamic
-      const monthlyRemaining = Math.max(0, monthlyCap - usedThisMonth);
-      const total = monthlyRemaining + purchased;
+      const balance = creditBalance({
+        maxMonthly: subscription?.max_ai_credits_per_month ?? 10,
+        usedThisMonth,
+        purchased: profile?.ai_credits_purchased,
+      });
+      const purchased = balance.purchased;
+      // CreditBadge shows 999999+ as unlimited
+      const total = balance.unlimited ? 999999 : balance.total;
 
       setMonthlyUsed(usedThisMonth);
       setPurchasedCredits(purchased);

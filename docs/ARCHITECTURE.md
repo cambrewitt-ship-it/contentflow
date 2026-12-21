@@ -92,7 +92,7 @@ flowchart LR
 |---|---|
 | `late/*` | Zernio: connect/OAuth callbacks, accounts, disconnect, `schedule-post`, `upload-media`, `webhook` |
 | `ai`, `ai-assist/*`, `portal/generate-caption` | Caption writing and caption tools (`/api/ai` is one big route with many `action`s) |
-| `autopilot/*` | Content Agent: plans, candidates, drafts, swipe feedback, publish |
+| `autopilot/*` | Content Agent: plans, candidates, drafts, swipe feedback, confirm (puts posts on the calendar as drafts) |
 | `calendar/*` | Calendar posts (scheduled/unscheduled), events, live `changes` polling, PDF export |
 | `posts/[postId]/*`, `posts-by-id/*`, `post-approvals` | Per-post comments, history, approval status/pipeline, tags, drafts, revisions |
 | `clients/*`, `clients/[clientId]/*` | Client CRUD and every per-client feature (brand kit, caption library, analytics, comments, feed checker, competitor research, reports, approval watchers, uploads, tone of voice, website analysis) |
@@ -125,7 +125,7 @@ flowchart LR
 | Caption @/# library | `captionLibrary.ts`, `captionLibraryServer.ts`, `captionAccountSearch.ts` |
 | Posts, history, approvals | `postHistory.ts`, `postComments.ts`, `commentNotifications.ts`, `mentions.ts`, `approvalWatchers.ts`, `textDiff.ts`, `postValidation.ts` |
 | Media | `blobUpload.ts` (uploads to **Supabase Storage**, despite the name), `imageCompression.ts`, `videoUtils.ts`, `playableVideo.ts`, `pdfVideo.ts`, `feedPreviewPdf.ts`, `emailMedia.ts`, `droppedMedia.ts` |
-| Billing + plans | `stripe.ts`, `subscriptionMiddleware.ts`, `subscriptionHelpers.ts`, `tierUtils.ts`, `creditPackages.ts`, `checkoutHelpers.ts`, `contexts/CreditsContext.tsx` |
+| Billing + plans | `stripe.ts`, `subscriptionMiddleware.ts`, `subscriptionHelpers.ts`, `aiCredits.ts` (credit maths, browser-safe), `tierUtils.ts`, `creditPackages.ts`, `checkoutHelpers.ts`, `contexts/CreditsContext.tsx` |
 | Email + notifications | `email.ts`, `notifications.ts` |
 | Plumbing | `logger.ts`, `apiErrorHandler.ts`, `simpleRateLimit.ts`, `validators.ts`, `validationMiddleware.ts`, `returnPath.ts`, `requestAppUrl.ts`, `validateEnv.ts`, `utils.ts` |
 | Browser state | `contentStore.tsx`, `store.ts` (zustand) |
@@ -166,14 +166,13 @@ flowchart LR
 | Ingest agents | `Authorization: Bearer $INGEST_API_TOKEN`, limited to `INGEST_ALLOWED_CLIENT_IDS` | `checkIngestAuth` / `checkIngestClient` (`src/lib/ingestAuth.ts`) |
 | Zernio / Stripe | Webhook signatures | `src/lib/zernio/webhook.ts` (HMAC derived from `LATE_API_KEY`), Stripe signature in `src/app/api/stripe/webhook` |
 
-**Public lists in `src/middleware.ts`** (no login needed): pages `/`, `/auth/*` entry pages, `/pricing`, `/features`,
-`/contact`, `/terms`, `/blog`, `/social-preview`, `/oauth/complete`, and anything under `/report/`, `/portal/`,
-`/approval/`, `/blog/`, `/social-preview/`. API prefixes: `/api/reports/`, `/api/portal/`, `/api/auth/`,
-`/api/stripe/webhook`, `/api/stripe/callback`, `/api/late/oauth-callback`, `/api/late/facebook-callback`,
-`/api/late/webhook`, `/api/cron/`, `/api/ingest/`, `/api/media/playable`, `/api/approval-watchers/unsubscribe`.
-Any new public page or token-based API route must be added there, or signed-out visitors get bounced to login.
-Note: `/api/approval-sessions/*` and `/api/posts/[postId]/comments` are called by signed-out portal/approval
-viewers but are **not** in the public API list (unverified whether this breaks them — test in a private window).
+**What the middleware checks (D-036):** API routes (`/api/...`) are only rate-limited, never login-checked: every
+API route checks access itself (table above). That's what lets signed-out approval-link clients, the portal, shared
+previews, Zernio callbacks/webhooks, Stripe and crons in. So **a new API route without its own access check is open
+to anyone** (see B-056). Pages need a login session unless they're in `src/lib/publicRoutes.ts`: `/`, `/auth/*` entry
+pages, `/pricing`, `/features`, `/contact`, `/terms`, `/blog`, `/social-preview`, `/oauth/complete`, and anything
+under `/report/`, `/portal/`, `/approval/`, `/blog/`, `/social-preview/`. Add any new public page there
+(`requiresLoginSession` and its test).
 
 **Supabase clients:**
 - `createSupabaseAdmin()` (`src/lib/supabaseServer.ts`) — service role, **bypasses RLS**. Used by most API routes,
@@ -183,8 +182,10 @@ viewers but are **not** in the public API list (unverified whether this breaks t
 - RLS is enabled on many tables (19 migrations mention it), but most server reads go through the admin client, so
   in practice access control lives in the route code.
 
-**Rate limiting:** `simpleRateLimitMiddleware` (`src/lib/simpleRateLimit.ts`) runs first in the middleware. It is
-in-memory, so counts are per server instance, not global. Tiers are chosen by path prefix there.
+**Rate limiting:** `simpleRateLimitMiddleware` (`src/lib/simpleRateLimit.ts`) runs on every `/api/` request. It is
+in-memory, so counts are per server instance, not global. Tiers are chosen by path prefix (whole segments, first
+match wins); routes not listed get the signed-in tier. Polling pages must stay well inside their tier (B-001,
+`simpleRateLimit.test.ts`).
 
 ## 6. Background work
 
@@ -210,8 +211,8 @@ which wraps `after()` and logs failures. Existing wrappers built on it: `syncZer
 `fetch`/promise for background work — Vercel can stop it when the response ends.
 
 **Server-to-server calls:** a few routes `fetch` our own API (`/api/notifications/send` from `portal/approve-step` and
-`posts/[postId]/resubmit`; `/api/media-gallery/analyze` from `media-gallery`). These requests carry no session cookie,
-so the middleware may redirect them to login (unverified). Prefer calling the `src/lib` function directly.
+`posts/[postId]/resubmit`; `/api/media-gallery/analyze` from `media-gallery`). The middleware lets them through (D-036),
+but they carry no credentials, so the target route can't check access (B-056). Prefer calling the `src/lib` function directly.
 
 **Webhooks in:** `/api/late/webhook` (Zernio `comment.received`; the app registers it itself, production only),
 `/api/stripe/webhook` (subscriptions, credit purchases).
@@ -227,6 +228,8 @@ so the middleware may redirect them to login (unverified). Prefer calling the `s
 | Give AI the client's results/audience | `getPerformancePrompt(clientId)` (`src/lib/analytics/store.ts`) | call Zernio analytics inline in a prompt path |
 | Use the client's tone of voice | `resolveBrandVoice` / `formatTovPromptSection` (`src/lib/brandVoice.ts`) | re-read and format TOV columns yourself |
 | Check / charge AI credits | `checkAICreditsPermission(ForUser)` then `trackAICreditUsage` (`src/lib/subscriptionMiddleware.ts`) | use `src/lib/utils/credits.ts` (unused) or write to credit tables directly |
+| Add bought credits / show a credit balance | `addPurchasedCredits` (`src/lib/subscriptionHelpers.ts`); `creditBalance`, `splitCreditSpend` (`src/lib/aiCredits.ts`) | store bought credits in `subscriptions`, or show a balance without bought credits (B-054) |
+| Pick a rate-limit tier | `routePatterns` in `src/lib/simpleRateLimit.ts` (+ its test) | add rate limiting inside a route |
 | Check plan limits | `checkClientLimitPermission`, `checkSocialMediaPostingPermission` (`subscriptionMiddleware.ts`) | read `subscriptions` and compare yourself |
 | Get a Supabase client on the server | `createSupabaseAdmin()` / `createSupabaseWithToken()` (`src/lib/supabaseServer.ts`) | `createClient(url, process.env.NEXT_SUPABASE_SERVICE_ROLE)` inline (40 files still do — don't add more) |
 | Check the agency user in an API route | `requireAuth` / `requireClientOwnership` / `requirePostOwnership` (`src/lib/authHelpers.ts`) | `authMiddleware.ts` wrappers (unused) or hand-rolled JWT parsing |
@@ -304,7 +307,7 @@ Names only. Set them in Vercel (Production/Preview) and `.env.local` for local d
   `src/lib/autopilot-agent/` and `autopilot-engine.ts`.
 - **Change the AI model** → `src/lib/aiModel.ts` only (and the env overrides in Vercel).
 - **Add a new social platform callback** → copy `src/app/api/late/oauth-callback`; finish on `oauthCompleteUrl`;
-  add the route to the middleware public list. Read the OAuth section of `CLAUDE.md`.
+  give it its own checks (API routes aren't login-checked by the middleware, D-036). Read the OAuth section of `CLAUDE.md`.
 - **Change scheduling/publishing** → `src/app/api/late/schedule-post/route.ts`, `src/lib/lateReschedule.ts`,
   `src/lib/lateMedia.ts`, `withFacebookCaptions`.
 - **Add a new API route** → put logic in `src/lib/`, keep the route thin, start with `requireClientOwnership`,

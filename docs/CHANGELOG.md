@@ -18,6 +18,9 @@ provider **LATE** was renamed **Zernio** in late 2026; the code still says LATE.
 
 ## December 2026
 
+- **2026-12-21** — Clients no longer get "Too many requests" errors in the portal (it happened a few minutes after opening it), on approval links, when playing videos or when uploading. The request limits now count properly and fit real use.
+- **2026-12-21** — Bought AI credit packs are kept until used (they could disappear at plan renewal), can't be added twice if Stripe re-sends a payment, and show on the billing page and in the Content Agent. A job that runs past the last bought credits now takes the rest from the monthly allowance. Needs migration 043 run in Supabase.
+- **2026-12-21** — Removed the Content Agent's unused "publish now" route (nothing called it; agent posts are scheduled from the calendar).
 - **2026-12-21** — One post can now be scheduled to several accounts at once (e.g. Facebook + Instagram) from the calendar toolbar, the post window and the Content Suite. If one platform refuses, the others still go out and the reason is shown. (commit 5971dc6)
 - **2026-12-21** — Moving or deleting a post now updates every copy Zernio has of it, not just the last one sent. (commit 5971dc6)
 - **2026-12-21** — Safety checks: every push to GitHub now runs unit tests (scheduling, time zones, login/OAuth safety, Facebook captions, cron security), a type check that blocks new errors, lint and a build. New living docs in `docs/` (architecture, data, decisions, bugs, this changelog) that agents read before changing code and update as they go.
