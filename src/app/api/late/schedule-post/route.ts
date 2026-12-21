@@ -19,6 +19,73 @@ import {
 export const maxDuration = 300;
 
 const PAST_DUE_BUFFER_MS = 60 * 1000;
+
+type ScheduleAccount = { platform: string; _id: string; username?: string; displayName?: string };
+
+/** A readable reason from a Zernio error response, so the person scheduling sees why it failed. */
+function zernioErrorMessage(status: number, text: string): string {
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    parsed = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    // not JSON
+  }
+  const errorField = parsed?.error;
+  const raw =
+    (errorField && typeof errorField === 'object' ? (errorField as { message?: unknown }).message : errorField) ??
+    parsed?.message ??
+    text;
+  const message = (typeof raw === 'string' ? raw : JSON.stringify(raw)).trim();
+  const code = String(parsed?.code ?? (errorField as { code?: unknown } | undefined)?.code ?? '');
+  if (status === 409 && /duplicate/i.test(`${code} ${message}`)) {
+    return 'Zernio already has this exact post (same copy and media) for one of these accounts from the last 24 hours, so it refused a duplicate.';
+  }
+  if (status === 401) return 'The social scheduler rejected our API key. Please contact support.';
+  if (status === 402) return 'The social scheduler account is out of credit or posts for this plan.';
+  if (status === 403 && /disconnect/i.test(`${code} ${message}`)) {
+    return 'One of the selected accounts is disconnected. Reconnect it in Social Accounts and try again.';
+  }
+  if (status === 429) return 'Too many posts sent at once. Wait a minute and try again.';
+  return message ? message.slice(0, 500) : `The social scheduler returned an error (${status}).`;
+}
+
+type PlatformOutcome = { platform: string; accountId?: string; failed: boolean; error?: string };
+
+/**
+ * Per-platform results from a created Zernio post. Platforms publish independently, so
+ * one can fail (e.g. Instagram rejecting the media) while the others are scheduled.
+ */
+function platformOutcomes(lateData: Record<string, unknown>): PlatformOutcome[] {
+  const outcomes: PlatformOutcome[] = [];
+  const post = lateData.post as { platforms?: unknown[] } | undefined;
+  for (const entry of Array.isArray(post?.platforms) ? post!.platforms : []) {
+    const e = entry as { platform?: string; accountId?: unknown; status?: string; errorMessage?: string; error?: string };
+    if (!e?.platform) continue;
+    const accountId =
+      typeof e.accountId === 'string' ? e.accountId : (e.accountId as { _id?: string } | undefined)?._id;
+    outcomes.push({
+      platform: String(e.platform).toLowerCase(),
+      accountId,
+      failed: String(e.status ?? '').toLowerCase() === 'failed',
+      error: e.errorMessage || e.error,
+    });
+  }
+  // 207 responses also list results here
+  const results = Array.isArray(lateData.platformResults) ? lateData.platformResults : [];
+  for (const entry of results) {
+    const r = entry as { platform?: string; status?: string; error?: string };
+    if (!r?.platform || String(r.status ?? '').toLowerCase() !== 'failed') continue;
+    const platform = String(r.platform).toLowerCase();
+    const existing = outcomes.find((o) => o.platform === platform);
+    if (existing) {
+      existing.failed = true;
+      existing.error = existing.error || r.error;
+    } else {
+      outcomes.push({ platform, failed: true, error: r.error });
+    }
+  }
+  return outcomes;
+}
 // Platforms that reject posts without a photo or video
 const MEDIA_REQUIRED_PLATFORMS = new Set(['instagram', 'tiktok', 'youtube', 'pinterest']);
 
@@ -105,6 +172,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // One Zernio post goes to every selected account (Facebook + Instagram together, etc.).
+    // Each account once: Zernio rejects the same account twice in one post.
+    const requestedAccounts: ScheduleAccount[] = [];
+    const seenAccountIds = new Set<string>();
+    for (const account of selectedAccounts as ScheduleAccount[]) {
+      if (!account?._id || !account.platform || seenAccountIds.has(account._id)) continue;
+      seenAccountIds.add(account._id);
+      requestedAccounts.push(account);
+    }
+    if (requestedAccounts.length === 0) {
+      return NextResponse.json(
+        { error: 'At least one social account must be selected' },
+        { status: 400 }
+      );
+    }
+
     const { data: scheduledPost, error: scheduledPostError } = await supabase
       .from('calendar_scheduled_posts')
       .select('*')
@@ -164,20 +247,20 @@ export async function POST(request: NextRequest) {
     }
 
     if (!lateMediaUrl) {
-      const mediaRequired = selectedAccounts.filter((account: { platform: string }) =>
+      const mediaRequired = requestedAccounts.filter((account) =>
         MEDIA_REQUIRED_PLATFORMS.has(String(account.platform).toLowerCase())
       );
       if (mediaRequired.length > 0) {
         return NextResponse.json(
           {
-            error: `${mediaRequired.map((a: { platform: string }) => a.platform).join(', ')} posts need a photo or video. Add one, or post this text-only post to Facebook, LinkedIn or X instead.`,
+            error: `${Array.from(new Set(mediaRequired.map((a) => a.platform))).join(', ')} posts need a photo or video. Add one, or post this text-only post to Facebook, LinkedIn or X instead.`,
           },
           { status: 400 }
         );
       }
     }
 
-    const platforms = selectedAccounts.map((account: { platform: string; _id: string }) => ({
+    const platforms = requestedAccounts.map((account) => ({
       platform: account.platform,
       accountId: account._id
     }));
@@ -282,23 +365,77 @@ export async function POST(request: NextRequest) {
 
     if (!lateResponse.ok) {
       const errorText = await lateResponse.text();
-      logger.error('LATE API error:', errorText);
-      logger.error('LATE API status:', lateResponse.status);
-      logger.error('LATE API headers:', Object.fromEntries(lateResponse.headers.entries()));
-      throw new Error(`LATE API error (${lateResponse.status}): ${errorText}`);
+      logger.error('LATE API error:', {
+        status: lateResponse.status,
+        body: errorText.slice(0, 2000),
+        platforms: platforms.map((p) => p.platform),
+      });
+      // Show the reason (e.g. Instagram rejecting the media) instead of a bare "failed"
+      return NextResponse.json(
+        {
+          error: `Not scheduled: ${zernioErrorMessage(lateResponse.status, errorText)}`,
+          code: 'zernio_error',
+          zernioStatus: lateResponse.status,
+        },
+        { status: lateResponse.status >= 500 ? 502 : 400 }
+      );
     }
     
-    const lateData = await lateResponse.json();
-    const latePostId = lateData.post?._id || lateData.id || lateData.postId || lateData.latePostId || null;
+    const lateData = (await lateResponse.json().catch(() => ({}))) as Record<string, unknown>;
+    const lateDataPost = lateData.post as { _id?: string } | undefined;
+    const latePostId =
+      lateDataPost?._id ||
+      (lateData.id as string | undefined) ||
+      (lateData.postId as string | undefined) ||
+      (lateData.latePostId as string | undefined) ||
+      null;
 
     logger.debug('LATE response data', {
       latePostId,
+      status: lateResponse.status,
       lateData
     });
 
-    // Save late_post_id and platforms to calendar_scheduled_posts. A post can be
-    // scheduled to one platform at a time, so add to the platforms it's already
-    // scheduled to rather than replacing them.
+    // Platforms publish independently: keep the accounts that went through, report the rest
+    const outcomes = platformOutcomes(lateData);
+    const failedOutcomes = outcomes.filter((o) => o.failed);
+    const accountFailed = (account: ScheduleAccount) =>
+      failedOutcomes.some(
+        (o) =>
+          o.platform === String(account.platform).toLowerCase() &&
+          (!o.accountId || o.accountId === account._id)
+      );
+    const scheduledAccounts = requestedAccounts.filter((a) => !accountFailed(a));
+    const failedPlatforms = requestedAccounts
+      .filter(accountFailed)
+      .map((a) => ({
+        platform: a.platform,
+        accountId: a._id,
+        name: a.displayName || a.username || a.platform,
+        error:
+          failedOutcomes.find(
+            (o) => o.platform === String(a.platform).toLowerCase() && (!o.accountId || o.accountId === a._id)
+          )?.error || 'Failed to publish',
+      }));
+
+    if (scheduledAccounts.length === 0) {
+      logger.error('Zernio failed every platform of the post', { latePostId, failedPlatforms });
+      return NextResponse.json(
+        {
+          error: `Not posted: ${failedPlatforms.map((f) => `${f.name} (${f.platform}): ${f.error}`).join('; ')}`,
+          code: 'zernio_platforms_failed',
+          failedPlatforms,
+        },
+        { status: 502 }
+      );
+    }
+    if (failedPlatforms.length > 0) {
+      logger.warn('Zernio failed some platforms of the post', { latePostId, failedPlatforms });
+    }
+
+    // Save late_post_id and platforms to calendar_scheduled_posts. A post may already be
+    // scheduled to other platforms by an earlier send, so add to the platforms it's
+    // already scheduled to rather than replacing them.
     const { data: existingPost } = await supabase
       .from('calendar_scheduled_posts')
       .select('platforms_scheduled')
@@ -306,7 +443,7 @@ export async function POST(request: NextRequest) {
       .single();
     const platformsScheduled = Array.from(new Set([
       ...((existingPost?.platforms_scheduled as string[] | null) ?? []),
-      ...selectedAccounts.map((a: { platform: string }) => a.platform),
+      ...scheduledAccounts.map((a) => a.platform),
     ].map((p: string) => p.toLowerCase())));
 
     const { error: updateError } = await supabase
@@ -352,10 +489,10 @@ export async function POST(request: NextRequest) {
         actor,
         caption: finalContent,
         captionVersion: sentVersion,
-        note: `${isPastDue ? 'Posted now' : `Scheduled for ${localDateTime}`} to ${selectedAccounts
-          .map((a: { platform: string; username?: string; displayName?: string }) => a.displayName || a.username || a.platform)
-          .join(', ')}`,
-        snapshot: { late_post_id: latePostId, platforms: selectedAccounts.map((a: { platform: string }) => a.platform) },
+        note: `${isPastDue ? 'Posted now' : `Scheduled for ${localDateTime}`} to ${scheduledAccounts
+          .map((a) => a.displayName || a.username || a.platform)
+          .join(', ')}${failedPlatforms.length ? ` (failed: ${failedPlatforms.map((f) => `${f.name}: ${f.error}`).join('; ')})` : ''}`,
+        snapshot: { late_post_id: latePostId, platforms: scheduledAccounts.map((a) => a.platform) },
       });
     } catch (historyError) {
       logger.error('Failed to record send in post history:', historyError);
@@ -379,7 +516,7 @@ export async function POST(request: NextRequest) {
         client_id: clientId,
         post_id: postId,
         scheduled_time: localDateTime,
-        account_ids: selectedAccounts.map((a: { _id: string }) => a._id),
+        account_ids: scheduledAccounts.map((a) => a._id),
         status: 'scheduled',
         late_post_id: latePostId,
         image_url: calendarPost?.image_url || null // Preserve image_url from calendar post
@@ -398,7 +535,10 @@ export async function POST(request: NextRequest) {
       latePostId: latePostId,
       late_post_id: latePostId,
       id: latePostId,
-      platforms_scheduled: platformsScheduled
+      platforms_scheduled: platformsScheduled,
+      scheduledAccountIds: scheduledAccounts.map((a) => a._id),
+      // Accounts Zernio couldn't take (the others are scheduled)
+      failedPlatforms,
     });
 
   } catch (error) {

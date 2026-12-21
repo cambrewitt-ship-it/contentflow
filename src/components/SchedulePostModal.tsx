@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Calendar, Clock, Loader2 } from 'lucide-react';
+import { Calendar, Check, Clock, Loader2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,7 +24,8 @@ export interface Platform {
 interface SchedulePostModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSchedule: (date: string, time: string, platform: Platform) => void;
+  // Every selected account goes into one post (e.g. Facebook + Instagram together)
+  onSchedule: (date: string, time: string, platforms: Platform[]) => void;
   availablePlatforms: Platform[];
   isScheduling?: boolean;
 }
@@ -38,17 +39,27 @@ export function SchedulePostModal({
 }: SchedulePostModalProps) {
   const [selectedDate, setSelectedDate] = useState('');
   const [selectedTime, setSelectedTime] = useState('');
-  const [selectedPlatform, setSelectedPlatform] = useState<Platform | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const selectedPlatforms = availablePlatforms.filter((p) => selectedIds.has(p.id));
+
+  const togglePlatform = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const handleSchedule = () => {
-    if (!selectedDate || !selectedTime || !selectedPlatform) {
+    if (!selectedDate || !selectedTime || selectedPlatforms.length === 0) {
       return;
     }
-    onSchedule(selectedDate, selectedTime, selectedPlatform);
+    onSchedule(selectedDate, selectedTime, selectedPlatforms);
     // Reset form
     setSelectedDate('');
     setSelectedTime('');
-    setSelectedPlatform(null);
+    setSelectedIds(new Set());
   };
 
   const handleClose = () => {
@@ -57,7 +68,7 @@ export function SchedulePostModal({
     // Reset form when closing
     setSelectedDate('');
     setSelectedTime('');
-    setSelectedPlatform(null);
+    setSelectedIds(new Set());
     onClose();
   };
 
@@ -106,7 +117,7 @@ export function SchedulePostModal({
     }
   };
 
-  const canSchedule = selectedDate && selectedTime && selectedPlatform;
+  const canSchedule = selectedDate && selectedTime && selectedPlatforms.length > 0;
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && !isScheduling && handleClose()}>
@@ -155,7 +166,8 @@ export function SchedulePostModal({
           {/* Platform Selection */}
           <div className="space-y-2">
             <label className="text-sm font-medium text-gray-700 block">
-              Select Platform
+              Select platforms
+              <span className="ml-1 font-normal text-gray-500">— pick one or more</span>
             </label>
             {availablePlatforms.length === 0 ? (
               <div className="text-sm text-gray-500 bg-gray-50/50 backdrop-blur-sm p-3 rounded-md border border-gray-200">
@@ -164,15 +176,16 @@ export function SchedulePostModal({
             ) : (
               <div className="grid grid-cols-2 gap-2">
                 {availablePlatforms.map((platform) => {
-                  const isSelected = selectedPlatform?.id === platform.id;
+                  const isSelected = selectedIds.has(platform.id);
                   return (
                     <button
                       key={platform.id}
                       type="button"
-                      onClick={() => !isScheduling && setSelectedPlatform(platform)}
+                      aria-pressed={isSelected}
+                      onClick={() => !isScheduling && togglePlatform(platform.id)}
                       disabled={isScheduling}
                       className={`
-                        flex items-center justify-center gap-2 px-4 py-3 rounded-md
+                        relative flex items-center justify-center gap-2 px-4 py-3 rounded-md
                         transition-all duration-200
                         ${isScheduling ? 'opacity-50 cursor-not-allowed' : ''}
                         ${isSelected
@@ -187,6 +200,9 @@ export function SchedulePostModal({
                         {getPlatformIcon(platform.type)}
                       </div>
                       <span className="font-medium text-sm">{platform.name}</span>
+                      {isSelected && (
+                        <Check className="absolute right-2 top-2 h-3.5 w-3.5 text-white" aria-hidden />
+                      )}
                     </button>
                   );
                 })}
@@ -214,6 +230,8 @@ export function SchedulePostModal({
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                   Scheduling...
                 </>
+              ) : selectedPlatforms.length > 1 ? (
+                `Schedule to ${selectedPlatforms.length} accounts`
               ) : (
                 'Schedule Post'
               )}

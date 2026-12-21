@@ -494,17 +494,26 @@ export function SocialPreviewColumn({
           return
         }
 
-        const errorText = await response.text()
-        console.error('LATE scheduling error:', errorText)
-        throw new Error('Failed to schedule post via LATE')
+        const errorBody = await response.json().catch(() => null)
+        console.error('LATE scheduling error:', errorBody)
+        throw new Error(errorBody?.error || 'Failed to schedule post via LATE')
       }
 
-      await response.json()
+      const scheduleResult = await response.json()
       console.log('✅ Post scheduled successfully via LATE API')
 
-      // Show success message
-      const platformNames = selectedAccounts.map(acc => acc.platform).join(', ')
-      alert(`Post scheduled successfully for ${scheduledDateTime.toLocaleString()} to ${platformNames}!`)
+      // Show success message (platforms publish independently: say which didn't take it)
+      const failed: Array<{ name: string; platform: string; error: string }> = scheduleResult.failedPlatforms ?? []
+      const scheduledIds: string[] = scheduleResult.scheduledAccountIds ?? selectedAccounts.map(acc => acc._id)
+      const platformNames = selectedAccounts
+        .filter(acc => scheduledIds.includes(acc._id))
+        .map(acc => acc.platform)
+        .join(', ')
+      alert(
+        failed.length > 0
+          ? `Post scheduled for ${scheduledDateTime.toLocaleString()} to ${platformNames}, but not to:\n${failed.map(f => `• ${f.name} (${f.platform}): ${f.error}`).join('\n')}`
+          : `Post scheduled successfully for ${scheduledDateTime.toLocaleString()} to ${platformNames}!`
+      )
 
       // Close modal and reset form
       setShowScheduleModal(false)

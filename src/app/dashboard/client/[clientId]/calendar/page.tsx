@@ -225,7 +225,10 @@ export default function CalendarPage() {
   const [isLoadingPosts, setIsLoadingPosts] = useState(false);
   const [isLoadingScheduledPosts, setIsLoadingScheduledPosts] = useState(false);
   // _id of the account being scheduled to (two accounts can share a platform)
-  const [schedulingPlatform, setSchedulingPlatform] = useState<string | null>(null);
+  // Account ids a schedule is in flight to (empty = not scheduling)
+  const [schedulingAccountIds, setSchedulingAccountIds] = useState<Set<string>>(new Set());
+  // Accounts picked in the toolbar's Schedule row: one post goes to all of them
+  const [toolbarAccountIds, setToolbarAccountIds] = useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
   const [movingPostId, setMovingPostId] = useState<string | null>(null);
   const [deletingPostIds, setDeletingPostIds] = useState<Set<string>>(new Set());
@@ -2079,10 +2082,14 @@ export default function CalendarPage() {
     }
   };
 
-  // Schedules the selected posts — or just `postIds` (e.g. one post from its detail modal).
-  const handleScheduleToPlatform = async (account: ConnectedAccount, postIds?: string[]) => {
+  // Schedules the selected posts — or just `postIds` (e.g. one post from its detail modal) —
+  // to every account in `accounts` at once: one Zernio post per calendar post, sent to all
+  // of them (Facebook + Instagram together). Resolves true if at least one post went out.
+  const handleScheduleToAccounts = async (accounts: ConnectedAccount[], postIds?: string[]): Promise<boolean> => {
     const idsToSchedule = postIds ? new Set(postIds) : selectedPosts;
-    if (idsToSchedule.size === 0) return;
+    if (idsToSchedule.size === 0 || accounts.length === 0) return false;
+    const accountLabel = (account: ConnectedAccount) =>
+      `${platformName(account.platform)}${accountFullName(account) ? ` (${accountFullName(account)})` : ''}`;
     
     const allScheduledPosts = Object.values(scheduledPosts).flat();
     const postsToSchedule = allScheduledPosts.filter(p => idsToSchedule.has(p.id));
@@ -2109,16 +2116,28 @@ export default function CalendarPage() {
     
     if (postsWithoutCaptions.length > 0) {
       alert(`Cannot schedule posts: ${postsWithoutCaptions.length} post(s) are missing captions. Please add captions before scheduling.`);
-      return;
+      return false;
+    }
+
+    // Instagram/TikTok/YouTube need a photo or video: say so before anything is sent
+    const mediaAccounts = accounts.filter(a => MEDIA_REQUIRED_PLATFORMS.includes(String(a.platform).toLowerCase()));
+    const textOnlyPosts = postsToSchedule.filter(p => !p.image_url);
+    if (mediaAccounts.length > 0 && textOnlyPosts.length > 0) {
+      alert(
+        `${mediaAccounts.map(accountLabel).join(', ')} ${mediaAccounts.length > 1 ? 'need' : 'needs'} a photo or video, and ${
+          textOnlyPosts.length === 1 ? 'this post is' : `${textOnlyPosts.length} of these posts are`
+        } text-only. Add media, or untick ${mediaAccounts.length > 1 ? 'those accounts' : 'that account'}.`
+      );
+      return false;
     }
     
-    const target = `${platformName(account.platform)}${accountFullName(account) ? ` (${accountFullName(account)})` : ''}`;
+    const target = accounts.map(accountLabel).join(' + ');
     const confirmed = confirm(
       idsToSchedule.size === 1
         ? `Schedule this post to ${target}?`
         : `Schedule ${idsToSchedule.size} posts to ${target}?`
     );
-    if (!confirmed) return;
+    if (!confirmed) return false;
 
     let accessToken: string;
     try {
@@ -2130,11 +2149,11 @@ export default function CalendarPage() {
           ? error.message
           : 'Authentication required. Please refresh the page and sign in again.';
       alert(message);
-      return;
+      return false;
     }
     
-    // Set loading state for this specific platform
-    setSchedulingPlatform(account._id);
+    // Set loading state for these accounts
+    setSchedulingAccountIds(new Set(accounts.map(a => a._id)));
     
     // Add all posts to scheduling state
     setSchedulingPostIds(new Set(postsToSchedule.map(p => p.id)));
@@ -2142,6 +2161,8 @@ export default function CalendarPage() {
     let successCount = 0;
     let failCount = 0;
     const conflictMessages: string[] = [];
+    // Reasons per post/account, shown in the summary so a failure is never a bare count
+    const failureMessages: string[] = [];
     
     for (const post of postsToSchedule) {
       try {
@@ -2161,9 +2182,7 @@ export default function CalendarPage() {
         // No image = a text-only post (e.g. copy + an article link) — schedule it without media
         let lateMediaUrl: string | null = null;
         let lateMediaType: 'image' | 'video' | undefined;
-        if (!post.image_url && MEDIA_REQUIRED_PLATFORMS.includes(String(account.platform).toLowerCase())) {
-          throw new Error(`${account.platform} posts need a photo or video — this post is text-only`);
-        }
+
         if (post.image_url) {
           // Use image_url directly from database - no need for blob URL conversion
           console.log('Using image from database...');
@@ -2238,7 +2257,7 @@ export default function CalendarPage() {
         console.log('    - caption length:', finalCaption?.length);
         console.log('  - Combined scheduledDateTime:', scheduledDateTime);
         console.log('  - Post ID:', post.id);
-        console.log('  - Account platform:', account.platform);
+        console.log('  - Accounts:', accounts.map(a => a.platform));
         console.log('  - Client ID:', clientId);
         const lateRequestBody = {
           postId: post.id,
@@ -2246,7 +2265,7 @@ export default function CalendarPage() {
           lateMediaUrl: lateMediaUrl,
           mediaType: lateMediaType,
           scheduledDateTime: scheduledDateTime,
-          selectedAccounts: [account],
+          selectedAccounts: accounts,
           clientId: clientId,
           // The copy this calendar loaded; the server refuses if it has changed since
           expectedCaption: post.caption ?? ''
@@ -2272,10 +2291,10 @@ export default function CalendarPage() {
               'Social media posting is not available on the free plan. Please upgrade to post to social media.';
             setPlanRestrictionMessage(errorMessage);
             setShowPlanRestrictionDialog(true);
-            setSchedulingPlatform(null);
+            setSchedulingAccountIds(new Set());
             setSchedulingPostIds(new Set());
             if (!postIds) setSelectedPosts(new Set());
-            return;
+            return false;
           }
 
           if (response.status === 409) {
@@ -2304,13 +2323,17 @@ export default function CalendarPage() {
             throw new Error(conflict?.error || 'Caption changed');
           }
 
-          const errorText = await response.text();
-          console.error('Schedule API error:', errorText);
-          console.error('Schedule API status:', response.status);
-          throw new Error(`Schedule failed for post: ${finalCaption.slice(0, 30)}... (${response.status}): ${errorText}`);
+          const errorBody = await response.json().catch(() => null);
+          console.error('Schedule API error:', response.status, errorBody);
+          throw new Error(errorBody?.error || `Schedule failed (${response.status})`);
         }
         
         const result = await response.json();
+        // Platforms publish independently: Zernio may take some accounts and not others
+        const failedAccounts: Array<{ name: string; platform: string; error: string }> = result.failedPlatforms ?? [];
+        for (const failed of failedAccounts) {
+          failureMessages.push(`“${finalCaption.slice(0, 40)}…” → ${failed.name} (${platformName(failed.platform)}): ${failed.error}`);
+        }
         const latePostId = result.latePostId || result.late_post_id || result.id;
         
         if (latePostId) {
@@ -2322,7 +2345,7 @@ export default function CalendarPage() {
               updated[date] = updated[date].map(p => {
                 if (p.id !== post.id) return p;
                 const platforms: string[] = result.platforms_scheduled
-                  ?? Array.from(new Set([...(p.platforms_scheduled || []), account.platform]));
+                  ?? Array.from(new Set([...(p.platforms_scheduled || []), ...accounts.map(a => a.platform)]));
                 return {
                   ...p,
                   caption: finalCaption,
@@ -2354,7 +2377,10 @@ export default function CalendarPage() {
         
       } catch (error) {
         console.error(`Failed to schedule post:`, error);
-        // errors.push(error instanceof Error ? error.message : 'Unknown error');
+        const message = error instanceof Error ? error.message : 'Unknown error';
+        if (!conflictMessages.includes(message)) {
+          failureMessages.push(`“${(post.caption || '').slice(0, 40)}…”: ${message}`);
+        }
         failCount++;
         
         // Remove this post from scheduling state even on error
@@ -2367,19 +2393,27 @@ export default function CalendarPage() {
     }
     
     // Clear loading state (even if there were errors)
-    setSchedulingPlatform(null);
+    setSchedulingAccountIds(new Set());
     setSchedulingPostIds(new Set()); // Clear any remaining scheduling states
     
     // Clear selection (no need to refresh - posts are already visible)
     if (!postIds) setSelectedPosts(new Set());
     
     // Show results
-    if (failCount === 0) {
-      alert(`Successfully scheduled ${successCount} posts to ${account.platform}!`);
+    const targetNames = accounts.map(a => platformName(a.platform)).join(' + ');
+    if (failCount === 0 && failureMessages.length === 0) {
+      alert(`Successfully scheduled ${successCount} post${successCount === 1 ? '' : 's'} to ${targetNames}!`);
     } else {
-      const details = conflictMessages.length ? `\n\n${conflictMessages.join('\n\n')}` : '';
-      alert(`Scheduled ${successCount} posts to ${account.platform}.\n\nFailed: ${failCount}${details}`);
+      const details = [...conflictMessages, ...failureMessages];
+      alert(
+        `Scheduled ${successCount} post${successCount === 1 ? '' : 's'} to ${targetNames}.` +
+          (failCount ? `\n\nFailed: ${failCount}` : '') +
+          (details.length ? `\n\n${details.join('\n\n')}` : '')
+      );
     }
+    // Clear the toolbar's account picks once something went out
+    if (!postIds && successCount > 0) setToolbarAccountIds(new Set());
+    return successCount > 0;
   };
 
   const handleExportToPDF = () => {
@@ -2861,79 +2895,90 @@ export default function CalendarPage() {
             {selectedPosts.size || 0} selected:
           </span>
         )}
-        {connectedAccounts.length > 0 ? (
-          connectedAccounts.map((account) => {
-            const isScheduling = schedulingPlatform === account._id;
-            const accountLabel = accountShortName(account);
+        {connectedAccounts.length > 0 ? (() => {
+          const allScheduledPosts = Object.values(scheduledPosts).flat();
+          const postsToSchedule = allScheduledPosts.filter(p => selectedPosts.has(p.id));
+          const hasEmptyCaptions = postsToSchedule.some(post => {
+            const currentCaption = editingCaptions[post.id] || post.caption || '';
+            return currentCaption.trim().length === 0;
+          });
+          const isScheduling = schedulingAccountIds.size > 0;
+          const pickedAccounts = connectedAccounts.filter(a => toolbarAccountIds.has(a._id));
+          const isDisabled = isScheduling || hasEmptyCaptions || selectedPosts.size === 0 || pickedAccounts.length === 0;
+          const platformColor = (platform: string) =>
+            platform === 'facebook' ? 'border-blue-600 bg-blue-600 text-white' :
+            platform === 'twitter' ? 'border-sky-500 bg-sky-500 text-white' :
+            // Instagram's own brand gradient (allowed on its badges)
+            platform === 'instagram' ? 'border-transparent bg-gradient-to-r from-purple-500 to-pink-500 text-white' :
+            platform === 'linkedin' ? 'border-blue-700 bg-blue-700 text-white' :
+            'border-gray-600 bg-gray-600 text-white';
 
-            const allScheduledPosts = Object.values(scheduledPosts).flat();
-            const postsToSchedule = allScheduledPosts.filter(p => selectedPosts.has(p.id));
-
-            console.log('🔍 Button enable check for', account.platform, ':', {
-              selectedPostsSize: selectedPosts.size,
-              postsToScheduleLength: postsToSchedule.length,
-              allScheduledPostsCount: allScheduledPosts.length,
-              selectedPostsArray: Array.from(selectedPosts),
-              postsToSchedule: postsToSchedule.map(p => ({
-                id: p.id,
-                caption: p.caption,
-                captionType: typeof p.caption,
-                captionLength: p.caption?.length,
-                trimmedCaption: p.caption?.trim(),
-                hasCaption: !!p.caption,
-                captionIsEmpty: !p.caption || p.caption.trim() === '',
-                fullPost: p
-              })),
-              hasEmptyCaptions: postsToSchedule.some(p => !p.caption || p.caption.trim() === ''),
-              isScheduling,
-              buttonShouldBeEnabled: !isScheduling && !postsToSchedule.some(p => !p.caption || p.caption.trim() === '')
-            });
-
-            const hasEmptyCaptions = postsToSchedule.some(post => {
-              const currentCaption = editingCaptions[post.id] || post.caption || '';
-              return currentCaption.trim().length === 0;
-            });
-
-            const isDisabled = isScheduling || hasEmptyCaptions || selectedPosts.size === 0;
-            const platformBgColor =
-              account.platform === 'facebook' ? 'bg-blue-600 hover:bg-blue-700' :
-              account.platform === 'twitter' ? 'bg-sky-500 hover:bg-sky-600' :
-              account.platform === 'instagram' ? 'bg-gradient-to-r from-purple-500 to-pink-500' :
-              account.platform === 'linkedin' ? 'bg-blue-700 hover:bg-blue-800' :
-              'bg-gray-600 hover:bg-gray-700';
-
-            return (
+          return (
+            <>
+              {/* Pick one or more accounts; Schedule sends each selected post to all of them */}
+              {connectedAccounts.map((account) => {
+                const accountLabel = accountShortName(account);
+                const picked = toolbarAccountIds.has(account._id);
+                return (
+                  <button
+                    key={account._id}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={picked}
+                    onClick={() =>
+                      setToolbarAccountIds(prev => {
+                        const next = new Set(prev);
+                        if (next.has(account._id)) next.delete(account._id);
+                        else next.add(account._id);
+                        return next;
+                      })
+                    }
+                    disabled={isScheduling}
+                    className={`h-9 px-2.5 rounded-lg whitespace-nowrap text-xs font-medium flex items-center gap-1.5 border transition-all ${
+                      picked ? `${platformColor(account.platform)} shadow-button` : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'
+                    } ${isScheduling ? 'opacity-60 cursor-not-allowed' : ''}`}
+                    title={`${picked ? "Don't schedule" : 'Schedule'} to ${platformName(account.platform)}${accountFullName(account) ? ` — ${accountFullName(account)}` : ''}`}
+                  >
+                    {schedulingAccountIds.has(account._id) ? (
+                      <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-current"></div>
+                    ) : picked ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : null}
+                    {account.platform === 'facebook' && <FacebookIcon size={14} />}
+                    {account.platform === 'instagram' && <InstagramIcon size={14} />}
+                    {account.platform === 'twitter' && <TwitterIcon size={14} />}
+                    {account.platform === 'linkedin' && <LinkedInIcon size={14} />}
+                    {accountLabel ? (
+                      <span className="max-w-[8rem] truncate">{accountLabel}</span>
+                    ) : (
+                      <span>{platformName(account.platform)}</span>
+                    )}
+                  </button>
+                );
+              })}
               <button
-                key={account._id}
-                onClick={() => handleScheduleToPlatform(account)}
+                type="button"
+                onClick={() => handleScheduleToAccounts(pickedAccounts)}
                 disabled={isDisabled}
-                className={`h-9 px-3 text-white rounded-lg whitespace-nowrap font-medium flex items-center gap-2 transition-all shadow-button ${
+                className={`h-9 px-3 rounded-lg whitespace-nowrap font-medium flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white shadow-button transition-all ${
                   isDisabled ? 'opacity-40 cursor-not-allowed' : ''
-                } ${platformBgColor}`}
+                }`}
                 title={
                   selectedPosts.size === 0 ? 'Select posts to schedule' :
+                  pickedAccounts.length === 0 ? 'Pick one or more accounts to schedule to' :
                   hasEmptyCaptions ? 'Add captions to selected posts before scheduling' :
-                  `Schedule ${selectedPosts.size} post${selectedPosts.size === 1 ? '' : 's'} to ${platformName(account.platform)}${accountFullName(account) ? ` — ${accountFullName(account)}` : ''}`
+                  `Schedule ${selectedPosts.size} post${selectedPosts.size === 1 ? '' : 's'} to ${pickedAccounts.map(a => platformName(a.platform)).join(' + ')}`
                 }
               >
-                {isScheduling ? (
-                  <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white"></div>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    {account.platform === 'facebook' && <FacebookIcon size={16} />}
-                    {account.platform === 'instagram' && <InstagramIcon size={16} />}
-                    {account.platform === 'twitter' && <TwitterIcon size={16} />}
-                    {account.platform === 'linkedin' && <LinkedInIcon size={16} />}
-                    <span>Schedule {selectedPosts.size > 0 ? `(${selectedPosts.size})` : ''}</span>
-                    {accountLabel && (
-                      <span className="max-w-[9rem] truncate text-xs font-normal opacity-90">· {accountLabel}</span>
-                    )}
-                  </div>
-                )}
+                {isScheduling && <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-white"></div>}
+                <span>
+                  Schedule{selectedPosts.size > 0 ? ` (${selectedPosts.size})` : ''}
+                  {pickedAccounts.length > 1 ? ` to ${pickedAccounts.length} accounts` : ''}
+                </span>
               </button>
-            );
-          })
-        ) : (
+            </>
+          );
+        })() : (
           selectedPosts.size > 0 && (
             <Link href={`/dashboard/client/${clientId}`}>
               <button className="h-9 px-3 rounded-lg whitespace-nowrap font-medium bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-2 shadow-button transition-all">
@@ -3440,8 +3485,8 @@ export default function CalendarPage() {
             return ok;
           }}
           scheduleAccounts={connectedAccounts}
-          schedulingPlatform={schedulingPlatform}
-          onSchedule={(account) => handleScheduleToPlatform(account as ConnectedAccount, [postDetailModal.id])}
+          isScheduling={schedulingAccountIds.size > 0}
+          onSchedule={(accounts) => handleScheduleToAccounts(accounts as ConnectedAccount[], [postDetailModal.id])}
         />
       )}
 

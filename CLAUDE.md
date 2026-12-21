@@ -44,6 +44,12 @@ the whole codebase (and Vercel env vars).
 - Accounts are named with `src/lib/socialAccounts.ts` (Zernio sends `displayName`/`username`, not `name`):
   overview tiles, `/connect-platforms`, calendar Schedule buttons, the post modal, Content Suite and approval emails.
   A client can have two accounts on one platform, so select/schedule by account `_id`, never by platform.
+- Scheduling to several accounts at once (Facebook + Instagram, etc.): the calendar toolbar, the calendar post modal
+  and Content Suite let you tick one or more accounts, and `/api/late/schedule-post` sends **one** Zernio post with
+  all of them in `platforms[]`. Platforms publish independently: the route returns `failedPlatforms` (with Zernio's
+  reason) for any account Zernio didn't take, and a readable `error` when Zernio rejects the whole post. A calendar
+  post sent to platforms one at a time has a Zernio post per send (`scheduled_posts`): moving or deleting it must go
+  through `zernioPostIdsForPost` / `deleteZernioPosts` (`src/lib/lateReschedule.ts`) so none is left behind.
 - `ConnectedAccountsList` (overview + `/connect-platforms`) lists each account with Remove →
   `POST /api/late/disconnect-account` → Zernio `DELETE /v1/accounts/{id}` (only accounts on the client's own
   profile; Zernio keeps it 1h, reconnecting in that window restores it with its scheduled posts).
