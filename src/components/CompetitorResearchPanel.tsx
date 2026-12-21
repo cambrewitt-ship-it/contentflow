@@ -769,7 +769,7 @@ export default function CompetitorResearchPanel({ clientId }: { clientId: string
   const nicheSummary = [profile.category, profile.location].filter(Boolean).join(', ');
 
   const setupNote = !config.instagram
-    ? 'Instagram research isn’t connected yet — see COMPETITOR_RESEARCH_SETUP.md. Trend search still works.'
+    ? 'Instagram research isn’t connected yet — see docs/setup/COMPETITOR_RESEARCH_SETUP.md. Trend search still works.'
     : !config.tiktok && accounts.some(a => a.platform === 'tiktok')
       ? 'TikTok research isn’t connected yet, so TikTok accounts are skipped for now.'
       : null;

@@ -184,7 +184,7 @@ the whole codebase (and Vercel env vars).
 
 - Sidebar → Engage → Competitor Research (`/dashboard/client/[clientId]/competitor-research`,
   `src/components/CompetitorResearch*.tsx`, logic in `src/lib/competitor-research/`). Setup and env vars:
-  `COMPETITOR_RESEARCH_SETUP.md`; tables in migrations/039 and 040 (run by hand in Supabase).
+  `docs/setup/COMPETITOR_RESEARCH_SETUP.md`; tables in migrations/039 and 040 (run by hand in Supabase).
 - Each client has a niche profile (`clients.research_profile`: category, location, language, keywords, trend search
   on/off) and up to 15 tracked Instagram/TikTok accounts (`competitor_accounts`). A run (`runCompetitorResearch`,
   continued with `after()`) pulls 90 days of posts, ranks them against each account's own median, has the vision

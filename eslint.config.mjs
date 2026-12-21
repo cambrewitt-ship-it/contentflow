@@ -10,6 +10,10 @@ const compat = new FlatCompat({
 });
 
 const eslintConfig = [
+  {
+    // Old notes, scripts and code copies kept for reference only (see docs/archive/README.md)
+    ignores: ["docs/archive/**"],
+  },
   ...compat.extends("next/core-web-vitals", "next/typescript"),
   {
     rules: {
