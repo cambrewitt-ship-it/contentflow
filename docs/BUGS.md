@@ -10,7 +10,7 @@ This file lists known problems and past bugs. For each one it records what peopl
 - **Fixing a bug?** Add or update an entry in the same change (same commit) as the fix. Fill in all five fields and give the real cause. If nobody knows the cause, write "Cause: not recorded".
 - **Fixed something listed under Open?** Move the entry to "Fixed bugs", keep its number, and set the Status to `Fixed YYYY-MM-DD (commit abc1234)`.
 - **Changing code in a fragile area** (see the table at the end)? Read the matching entries and their "Don't re-break" lines before you start.
-- Numbers never change. A new entry takes the next free number: **B-057**.
+- Numbers never change. A new entry takes the next free number: **B-058**.
 - "Zernio" and "LATE" mean the same posting service (see CLAUDE.md). The code still says LATE.
 
 Template:
@@ -120,6 +120,13 @@ Every Open item below was checked against the code on 2026-12-21. "Limitation" m
 - **Cause:** `src/app/api/notifications/send/route.ts` has no access check. Other routes call it over HTTP without credentials (`src/app/api/portal/approve-step/route.ts`, `src/app/api/posts/[postId]/resubmit/route.ts`), so adding a normal login check would break them.
 - **Fix:** Not fixed. Move the sending code into a `src/lib` function, have those routes call it directly, and add an access check to the route (or delete it if nothing else uses it).
 - **Don't re-break:** Every API route must check access itself. The middleware doesn't (D-036).
+
+### B-057: Scheduled jobs (Feed Checker, Fill Calendar Gaps, Weekly Insights) fail every run
+- **Status:** Open (needs the owner to add two GitHub secrets)
+- **Symptom:** In GitHub → Actions, every scheduled run of Feed Checker, Fill Calendar Gaps and Weekly Analytics Insights is red. Calendars aren't auto-filled, comments aren't auto-moderated, and Monday insights aren't sent.
+- **Cause:** The repo secrets `APP_URL` and `CRON_SECRET` are empty in GitHub Actions. The log shows `curl -X GET "/api/cron/feed-checker"` with `Authorization: Bearer ` (blank) and `curl: (3) URL rejected: No host part in the URL`. Seen 2026-12-21.
+- **Fix:** Not fixed in code (nothing is wrong there). In GitHub → repo Settings → Secrets and variables → Actions, add `APP_URL` (the live site address, e.g. `https://yourdomain.com`, no trailing slash) and `CRON_SECRET` (the same value as `CRON_SECRET` in Vercel's production env vars). Then use "Run workflow" on one cron to check it goes green.
+- **Don't re-break:** Every `.github/workflows/cron-*.yml` needs both secrets. If `CRON_SECRET` changes in Vercel, change it in GitHub too.
 
 ---
 
