@@ -4,7 +4,7 @@ import { Button } from "../../components/ui/button";
 import Link from "next/link";
 import { useAuth } from "../../contexts/AuthContext";
 import { supabase } from "../../lib/supabaseClient";
-import { useState, useEffect, useRef, useMemo } from "react";
+import { Suspense, useState, useEffect, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { isSingleClientTier } from "../../lib/tierUtils";
 import OnboardingChecklist from "../../components/OnboardingChecklist";
@@ -398,30 +398,7 @@ export default function Dashboard() {
 
   // Show loading state while fetching data or while redirecting
   if (loading || isRedirecting) {
-    return (
-      <div className="flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        <div className="mx-auto max-w-7xl" aria-busy="true">
-          <p className="sr-only">
-            {isRedirecting ? 'Redirecting to your dashboard...' : 'Loading your business profiles...'}
-          </p>
-          <div className="h-7 w-64 animate-pulse rounded-lg bg-gray-200/60" />
-          <div className="mt-2 h-4 w-80 max-w-full animate-pulse rounded-md bg-gray-200/50" />
-          <div className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="h-[108px] animate-pulse rounded-2xl border border-gray-200/60 bg-white/70" />
-            ))}
-          </div>
-          <div className="mt-6 grid gap-6 lg:grid-cols-3">
-            <div className="h-64 animate-pulse rounded-2xl border border-gray-200/60 bg-white/70 lg:col-span-2" />
-            <div className="h-64 animate-pulse rounded-2xl border border-gray-200/60 bg-white/70" />
-          </div>
-          <p className="mt-6 flex items-center gap-2 text-xs text-gray-500">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {isRedirecting ? 'Redirecting to your dashboard...' : 'Loading your business profiles...'}
-          </p>
-        </div>
-      </div>
-    );
+    return <DashboardSkeleton label={isRedirecting ? 'Redirecting to your dashboard...' : 'Loading your business profiles...'} />;
   }
 
   if (error) {
@@ -697,6 +674,41 @@ export default function Dashboard() {
 
 /** One-brand accounts: Home shows that brand's dashboard (overview, Activity Hub and calendar). */
 function SingleBrandHome({ clientId }: { clientId: string }) {
+  // The brand page reads its params with use(), which suspends on a promise it
+  // hasn't seen yet. Without a Suspense boundary here, this component suspends
+  // while mounting, React discards its useMemo, the retry builds a new promise,
+  // and React gives up with "async Client Component" (minified error #482) —
+  // the whole page crashed for every account with exactly one brand. The
+  // boundary lets this component mount and keep the same promise.
   const params = useMemo(() => Promise.resolve({ clientId }), [clientId]);
-  return <ClientDashboard params={params} />;
+  return (
+    <Suspense fallback={<DashboardSkeleton label="Loading your business profile..." />}>
+      <ClientDashboard params={params} />
+    </Suspense>
+  );
+}
+
+function DashboardSkeleton({ label }: { label: string }) {
+  return (
+    <div className="flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      <div className="mx-auto max-w-7xl" aria-busy="true">
+        <p className="sr-only">{label}</p>
+        <div className="h-7 w-64 animate-pulse rounded-lg bg-gray-200/60" />
+        <div className="mt-2 h-4 w-80 max-w-full animate-pulse rounded-md bg-gray-200/50" />
+        <div className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-[108px] animate-pulse rounded-2xl border border-gray-200/60 bg-white/70" />
+          ))}
+        </div>
+        <div className="mt-6 grid gap-6 lg:grid-cols-3">
+          <div className="h-64 animate-pulse rounded-2xl border border-gray-200/60 bg-white/70 lg:col-span-2" />
+          <div className="h-64 animate-pulse rounded-2xl border border-gray-200/60 bg-white/70" />
+        </div>
+        <p className="mt-6 flex items-center gap-2 text-xs text-gray-500">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {label}
+        </p>
+      </div>
+    </div>
+  );
 }
