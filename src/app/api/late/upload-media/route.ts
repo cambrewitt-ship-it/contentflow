@@ -78,7 +78,24 @@ export async function POST(request: Request) {
 
         // Get MIME type from response headers
         detectedMimeType = response.headers.get('content-type');
-        logger.info('Detected content-type from URL', { contentType: detectedMimeType });
+        logger.info('Detected content-type from URL', {
+          contentType: detectedMimeType,
+          contentLength: response.headers.get('content-length'),
+        });
+
+        // Videos already in public storage go to Zernio by URL (it accepts any public HTTPS
+        // URL). Downloading one into this function to re-host it can run it out of memory,
+        // which kills it before any error handling runs (the browser gets an HTML 500 page).
+        if (
+          /^https:\/\//i.test(imageBlob) &&
+          (detectedMimeType?.toLowerCase().startsWith('video/') || isVideoMediaUrl(imageBlob))
+        ) {
+          await response.body?.cancel().catch(() => {});
+          logger.info('Video by URL: handing Zernio the public URL instead of re-hosting it', {
+            url: imageBlob.substring(0, 100),
+          });
+          return NextResponse.json({ lateMediaUrl: imageBlob, mediaType: 'video' });
+        }
 
         const arrayBuffer = await response.arrayBuffer();
         buffer = Buffer.from(arrayBuffer);

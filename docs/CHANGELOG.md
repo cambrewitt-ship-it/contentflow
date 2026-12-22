@@ -18,6 +18,7 @@ provider **LATE** was renamed **Zernio** in late 2026; the code still says LATE.
 
 ## December 2026
 
+- **2026-12-22** — Video posts schedule again: they failed with "Media upload failed" and a page of code, to any platform. Upload errors now show a plain reason.
 - **2026-12-21** — Clients no longer get "Too many requests" errors in the portal (it happened a few minutes after opening it), on approval links, when playing videos or when uploading. The request limits now count properly and fit real use.
 - **2026-12-21** — Bought AI credit packs are kept until used (they could disappear at plan renewal), can't be added twice if Stripe re-sends a payment, and show on the billing page and in the Content Agent. A job that runs past the last bought credits now takes the rest from the monthly allowance. Needs migration 043 run in Supabase.
 - **2026-12-21** — Removed the Content Agent's unused "publish now" route (nothing called it; agent posts are scheduled from the calendar).

@@ -132,6 +132,13 @@ Every Open item below was checked against the code on 2026-12-21. "Limitation" m
 
 ## 2. Fixed bugs (newest first)
 
+### B-058: Scheduling a video post failed with "Media upload failed … (500): <!DOCTYPE html>…"
+- **Status:** Fixed 2026-12-22
+- **Symptom:** Scheduling a calendar post failed before reaching Zernio, to one platform or several, and the alert showed a raw HTML error page.
+- **Cause (most likely; the Vercel log wasn't checked):** `/api/late/upload-media` (and `toLateMediaItem` for carousel items) downloaded the whole video into the serverless function to re-host it on Zernio, holding several copies in memory. A long video ran the function out of memory, which kills it before any `catch` runs, so Vercel answered with the Next.js HTML 500 page.
+- **Fix:** Videos in public storage are handed to Zernio by URL (Zernio accepts any public HTTPS URL), never downloaded. The calendar turns non-JSON upload errors into a readable message.
+- **Don't re-break:** Don't buffer videos in a function to re-upload them; pass the public URL. If a future change must re-host, stream it, don't buffer it.
+
 ### B-054: Bought AI credits could disappear, and spends that ran past them were undercharged
 - **Status:** Fixed 2026-12-21. Needs `migrations/043-ai-credit-purchases.sql` run in Supabase for re-send protection
 - **Symptom:** Customers who bought a credit pack could lose those credits later, usually around their plan's renewal. The billing page and the Content Agent never showed bought credits.

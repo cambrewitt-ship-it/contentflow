@@ -2222,9 +2222,19 @@ export default function CalendarPage() {
 
           if (!mediaResponse.ok) {
             const errorText = await mediaResponse.text();
-            console.error('Media upload error:', errorText);
-            console.error('Media upload status:', mediaResponse.status);
-            throw new Error(`Media upload failed for post: ${post.caption.slice(0, 30)}... (${mediaResponse.status}): ${errorText}`);
+            console.error('Media upload error:', mediaResponse.status, errorText);
+            // A crashed or refused request comes back as an HTML page or plain text, not JSON
+            let reason: string;
+            try {
+              const errorBody = JSON.parse(errorText);
+              reason = [errorBody?.error, errorBody?.details].filter(Boolean).join(': ') || `error ${mediaResponse.status}`;
+            } catch {
+              reason =
+                mediaResponse.status === 413
+                  ? 'the photo or video is too large to send'
+                  : `the server couldn't process this photo or video (error ${mediaResponse.status})`;
+            }
+            throw new Error(`Media upload failed: ${reason}`);
           }
         
           const mediaResponseData = await mediaResponse.json();
