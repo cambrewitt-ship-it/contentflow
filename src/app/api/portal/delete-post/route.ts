@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import logger from '@/lib/logger';
+import { deleteZernioPosts, zernioPostIdsForPost } from '@/lib/lateReschedule';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -39,26 +40,12 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: 'Post not found' }, { status: 404 });
     }
 
-    // If the post is scheduled in LATE, delete it there first
-    if (post.late_post_id) {
-      if (!process.env.LATE_API_KEY) {
-        logger.error('LATE_API_KEY not configured');
-        return NextResponse.json({ error: 'LATE API key not configured' }, { status: 500 });
-      }
-
-      const lateResponse = await fetch(`https://getlate.dev/api/v1/posts/${post.late_post_id}`, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${process.env.LATE_API_KEY}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (!lateResponse.ok) {
-        const errorText = await lateResponse.text();
-        logger.error(`Failed to delete post ${post.late_post_id} from LATE:`, errorText);
-        return NextResponse.json({ error: 'Failed to delete from LATE', details: errorText }, { status: lateResponse.status });
-      }
+    // If the post is scheduled in LATE, delete it there first: every Zernio post made from
+    // it (a post sent to each platform separately has one per send)
+    const latePostIds = await zernioPostIdsForPost(supabase, post.id, post.late_post_id);
+    const lateDelete = await deleteZernioPosts(latePostIds);
+    if (!lateDelete.ok) {
+      return NextResponse.json({ error: lateDelete.error, details: lateDelete.details }, { status: lateDelete.status });
     }
 
     const { error: deleteError } = await supabase

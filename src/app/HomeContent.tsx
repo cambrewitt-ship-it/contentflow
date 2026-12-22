@@ -820,7 +820,7 @@ export default function HomeContent() {
             <div className="mb-8 text-center">
               <h2 className="text-3xl font-bold text-gray-900">Compare Plans</h2>
               <p className="mt-2 text-gray-600">
-                See what's included with each tier so you can choose the right fit for your team.
+                See what’s included with each tier so you can choose the right fit for your team.
               </p>
             </div>
 

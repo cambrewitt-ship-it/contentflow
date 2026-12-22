@@ -91,9 +91,10 @@ interface Props {
   onChangeApprovalStatus?: (status: EditableApprovalStatus) => Promise<boolean>;
   /** Connected social accounts this post can be scheduled to from the modal. */
   scheduleAccounts?: Array<{ _id: string; platform: string; name?: string; username?: string; displayName?: string }>;
-  onSchedule?: (account: { _id: string; platform: string; name?: string }) => Promise<void>;
-  /** Platform currently being scheduled to (shows a spinner on that button). */
-  schedulingPlatform?: string | null;
+  /** Schedules the post to every picked account at once (one post to Facebook + Instagram, etc.). */
+  onSchedule?: (accounts: Array<{ _id: string; platform: string; name?: string; username?: string; displayName?: string }>) => Promise<boolean | void>;
+  /** True while a schedule is in flight (shows a spinner on the Schedule button). */
+  isScheduling?: boolean;
   /** With onTagsChange, lets the agency add/remove the post's tags from the modal. */
   clientId?: string;
   onTagsChange?: (postId: string, tags: PostTag[]) => void;
@@ -204,7 +205,7 @@ function isPastPost(post: ClientPostDetailItem): boolean {
   return !Number.isNaN(at) && at <= Date.now();
 }
 
-export function ClientPostDetailModal({ post, onClose, getAccessToken, accountName, accountAvatarUrl, onSaveCaption, isSavingCaption, onResubmit, isResubmitting, onChangeDate, isChangingDate, onChangeTime, onChangeTargetPlatforms, onChangeApprovalStatus, scheduleAccounts = [], onSchedule, schedulingPlatform, clientId, onTagsChange, onSaveMedia }: Props) {
+export function ClientPostDetailModal({ post, onClose, getAccessToken, accountName, accountAvatarUrl, onSaveCaption, isSavingCaption, onResubmit, isResubmitting, onChangeDate, isChangingDate, onChangeTime, onChangeTargetPlatforms, onChangeApprovalStatus, scheduleAccounts = [], onSchedule, isScheduling = false, clientId, onTagsChange, onSaveMedia }: Props) {
   const [tagAnchor, setTagAnchor] = useState<HTMLButtonElement | null>(null);
   const canEditTags = !!clientId && !!onTagsChange;
   const [targetPlatforms, setTargetPlatforms] = useState<TargetPlatform[]>(() =>
@@ -298,6 +299,27 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
     }
   };
   const [isSavingPlatforms, setIsSavingPlatforms] = useState(false);
+
+  // Accounts picked in "Schedule". Starts with the accounts on the post's intended
+  // platforms that it isn't scheduled to yet, so Facebook + Instagram is one click.
+  const [scheduleSelection, setScheduleSelection] = useState<Set<string>>(() => {
+    const targets = normalizeTargetPlatforms(post.target_platforms) as string[];
+    const scheduled = post.platforms_scheduled ?? [];
+    return new Set(
+      scheduleAccounts
+        .filter((a) => targets.includes(a.platform) && !scheduled.includes(a.platform))
+        .map((a) => a._id)
+    );
+  });
+  const toggleScheduleAccount = (accountId: string) => {
+    setScheduleSelection((prev) => {
+      const next = new Set(prev);
+      if (next.has(accountId)) next.delete(accountId);
+      else next.add(accountId);
+      return next;
+    });
+  };
+  const pickedScheduleAccounts = scheduleAccounts.filter((a) => scheduleSelection.has(a._id));
 
   const [selectedPlatform, setSelectedPlatform] = useState<PreviewPlatform>(() => {
     const targets = normalizeTargetPlatforms(post.target_platforms);
@@ -706,36 +728,72 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
                       Connect a social account in Social Accounts to schedule posts.
                     </p>
                   ) : (
-                    <div className="flex flex-wrap gap-2">
-                      {scheduleAccounts.map((account) => {
-                        // schedulingPlatform holds the _id of the account being scheduled to
-                        const isScheduling = schedulingPlatform === account._id;
-                        const accountLabel = accountFullName(account) ?? platformName(account.platform);
-                        const alreadyScheduled = (post.platforms_scheduled ?? []).includes(account.platform);
-                        return (
-                          <button
-                            key={account._id}
-                            type="button"
-                            onClick={() => onSchedule(account)}
-                            disabled={!!schedulingPlatform || !editedCaption.trim() || alreadyScheduled}
-                            title={
-                              alreadyScheduled
-                                ? `Already scheduled to ${account.platform}`
-                                : !editedCaption.trim()
-                                ? "Add a caption before scheduling"
-                                : `Schedule to ${platformName(account.platform)} — ${accountLabel}`
-                            }
-                            className="inline-flex max-w-full items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 bg-white text-gray-700 hover:border-blue-300 hover:bg-blue-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            {isScheduling ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
+                    <div className="space-y-2">
+                      <p className="text-xs text-gray-500">Pick one or more accounts — they all get this post at its date and time.</p>
+                      <div className="flex flex-wrap gap-2">
+                        {scheduleAccounts.map((account) => {
+                          const accountLabel = accountFullName(account) ?? platformName(account.platform);
+                          const alreadyScheduled = (post.platforms_scheduled ?? []).includes(account.platform);
+                          const picked = scheduleSelection.has(account._id);
+                          return (
+                            <button
+                              key={account._id}
+                              type="button"
+                              role="checkbox"
+                              aria-checked={picked}
+                              onClick={() => toggleScheduleAccount(account._id)}
+                              disabled={isScheduling}
+                              title={
+                                alreadyScheduled
+                                  ? `Already scheduled to ${platformName(account.platform)} — pick it again only to post it a second time`
+                                  : `${picked ? "Don't schedule" : "Schedule"} to ${platformName(account.platform)} — ${accountLabel}`
+                              }
+                              className={`inline-flex max-w-full items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                                picked
+                                  ? "border-blue-500 bg-blue-50 text-blue-800"
+                                  : "border-gray-200 bg-white text-gray-700 hover:border-blue-300 hover:bg-blue-50"
+                              }`}
+                            >
+                              <span
+                                className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                                  picked ? "border-blue-600 bg-blue-600 text-white" : "border-gray-300 bg-white"
+                                }`}
+                                aria-hidden
+                              >
+                                {picked && <Check className="h-2.5 w-2.5" />}
+                              </span>
                               <PlatformBadges platforms={[account.platform]} size={14} />
-                            )}
-                            <span className="truncate">{alreadyScheduled ? "Scheduled" : "Schedule"} to {accountLabel}</span>
-                          </button>
-                        );
-                      })}
+                              <span className="truncate">{accountLabel}</span>
+                              {alreadyScheduled && <span className="shrink-0 text-[10px] font-normal text-gray-400">· scheduled</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (pickedScheduleAccounts.length === 0) return;
+                          const ok = await onSchedule(pickedScheduleAccounts);
+                          // Keep the picks if nothing went out, so a retry is one click
+                          if (ok !== false) setScheduleSelection(new Set());
+                        }}
+                        disabled={isScheduling || !editedCaption.trim() || pickedScheduleAccounts.length === 0}
+                        title={
+                          !editedCaption.trim()
+                            ? "Add a caption before scheduling"
+                            : pickedScheduleAccounts.length === 0
+                            ? "Pick at least one account"
+                            : `Schedule to ${pickedScheduleAccounts.map((a) => accountFullName(a) ?? platformName(a.platform)).join(", ")}`
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {isScheduling && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        {pickedScheduleAccounts.length > 1
+                          ? `Schedule to ${pickedScheduleAccounts.length} accounts`
+                          : pickedScheduleAccounts.length === 1
+                          ? `Schedule to ${accountFullName(pickedScheduleAccounts[0]) ?? platformName(pickedScheduleAccounts[0].platform)}`
+                          : "Schedule"}
+                      </button>
                     </div>
                   )}
                 </div>

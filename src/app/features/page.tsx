@@ -75,12 +75,12 @@ export default function FeaturesPage() {
             </div>
 
             <div className="hidden md:flex items-center space-x-8">
-              <a
+              <Link
                 href="/#features"
                 className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
               >
                 Features
-              </a>
+              </Link>
               <a
                 href="/pricing"
                 className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
@@ -158,13 +158,13 @@ export default function FeaturesPage() {
           {mobileMenuOpen && (
             <div className="md:hidden border-t border-border/40 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
               <div className="px-2 pt-2 pb-3 space-y-1">
-                <a
+                <Link
                   href="/#features"
                   className="block px-3 py-2 text-base font-medium text-muted-foreground hover:text-foreground hover:bg-accent rounded-md transition-colors"
                   onClick={() => setMobileMenuOpen(false)}
                 >
                   Features
-                </a>
+                </Link>
                 <a
                   href="/pricing"
                   className="block px-3 py-2 text-base font-medium text-muted-foreground hover:text-foreground hover:bg-accent rounded-md transition-colors"

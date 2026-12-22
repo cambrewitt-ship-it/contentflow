@@ -4,7 +4,14 @@ import { checkSocialMediaPostingPermission } from '@/lib/subscriptionMiddleware'
 import { requireClientOwnership } from '@/lib/authHelpers';
 import { markOnboardingStep } from '@/lib/onboardingHelpers';
 import { toLateMediaItem, LateUploadError, isVideoMediaUrl } from '@/lib/lateMedia';
-import { zonedLocalToUtcMs } from '@/lib/lateReschedule';
+import {
+  captionChangedSinceLoad,
+  platformOutcomes,
+  scheduleTiming,
+  splitAccountsByOutcome,
+  zernioErrorMessage,
+  type ScheduleAccount,
+} from '@/lib/zernioSchedule';
 import { withFacebookCaptions } from '@/lib/captionLibraryServer';
 import {
   actorLabel,
@@ -18,7 +25,6 @@ import {
 // Carousel posts re-host each extra photo on LATE before scheduling
 export const maxDuration = 300;
 
-const PAST_DUE_BUFFER_MS = 60 * 1000;
 // Platforms that reject posts without a photo or video
 const MEDIA_REQUIRED_PLATFORMS = new Set(['instagram', 'tiktok', 'youtube', 'pinterest']);
 
@@ -105,6 +111,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // One Zernio post goes to every selected account (Facebook + Instagram together, etc.).
+    // Each account once: Zernio rejects the same account twice in one post.
+    const requestedAccounts: ScheduleAccount[] = [];
+    const seenAccountIds = new Set<string>();
+    for (const account of selectedAccounts as ScheduleAccount[]) {
+      if (!account?._id || !account.platform || seenAccountIds.has(account._id)) continue;
+      seenAccountIds.add(account._id);
+      requestedAccounts.push(account);
+    }
+    if (requestedAccounts.length === 0) {
+      return NextResponse.json(
+        { error: 'At least one social account must be selected' },
+        { status: 400 }
+      );
+    }
+
     const { data: scheduledPost, error: scheduledPostError } = await supabase
       .from('calendar_scheduled_posts')
       .select('*')
@@ -137,7 +159,7 @@ export async function POST(request: NextRequest) {
     const savedCaption: string = typeof scheduledPost.caption === 'string' ? scheduledPost.caption : '';
 
     // Never send copy the browser loaded before someone else changed it
-    if (typeof expectedCaption === 'string' && savedCaption.trim() !== expectedCaption.trim()) {
+    if (captionChangedSinceLoad(savedCaption, expectedCaption)) {
       const change = await latestCaptionChange(postId);
       const changedBy = change ? actorLabel(change.actor_type, change.actor_name) : 'Someone';
       await recordPostEvent({
@@ -164,20 +186,20 @@ export async function POST(request: NextRequest) {
     }
 
     if (!lateMediaUrl) {
-      const mediaRequired = selectedAccounts.filter((account: { platform: string }) =>
+      const mediaRequired = requestedAccounts.filter((account) =>
         MEDIA_REQUIRED_PLATFORMS.has(String(account.platform).toLowerCase())
       );
       if (mediaRequired.length > 0) {
         return NextResponse.json(
           {
-            error: `${mediaRequired.map((a: { platform: string }) => a.platform).join(', ')} posts need a photo or video. Add one, or post this text-only post to Facebook, LinkedIn or X instead.`,
+            error: `${Array.from(new Set(mediaRequired.map((a) => a.platform))).join(', ')} posts need a photo or video. Add one, or post this text-only post to Facebook, LinkedIn or X instead.`,
           },
           { status: 400 }
         );
       }
     }
 
-    const platforms = selectedAccounts.map((account: { platform: string; _id: string }) => ({
+    const platforms = requestedAccounts.map((account) => ({
       platform: account.platform,
       accountId: account._id
     }));
@@ -219,14 +241,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // LATE publishes a post whose time has passed inside the request itself, which for an
-    // Instagram carousel takes over a minute and can outlive our request. Schedule those a
-    // minute out instead so LATE queues them and responds straight away.
-    const scheduledUtcMs = zonedLocalToUtcMs(localDateTime, clientTimezone);
-    const isPastDue = !Number.isNaN(scheduledUtcMs) && scheduledUtcMs < Date.now() + PAST_DUE_BUFFER_MS;
-    const scheduleTiming = isPastDue
-      ? { scheduledFor: new Date(Date.now() + PAST_DUE_BUFFER_MS).toISOString(), timezone: 'UTC' }
-      : { scheduledFor: localDateTime, timezone: clientTimezone }; // e.g. "2024-09-16T18:00:00"
+    // Past-due posts go a minute out so Zernio queues them (see scheduleTiming)
+    const { pastDue: isPastDue, timing } = scheduleTiming(localDateTime, clientTimezone);
 
     // Log what we're sending to LATE
     // Facebook can't tag through the API, so saved @instagramhandles read as the
@@ -251,7 +267,7 @@ export async function POST(request: NextRequest) {
     const requestBody = {
       content: finalContent,
       platforms: platformsWithCaptions,
-      ...scheduleTiming,
+      ...timing,
       ...(lateMediaUrl
         ? {
             mediaItems: [
@@ -282,23 +298,58 @@ export async function POST(request: NextRequest) {
 
     if (!lateResponse.ok) {
       const errorText = await lateResponse.text();
-      logger.error('LATE API error:', errorText);
-      logger.error('LATE API status:', lateResponse.status);
-      logger.error('LATE API headers:', Object.fromEntries(lateResponse.headers.entries()));
-      throw new Error(`LATE API error (${lateResponse.status}): ${errorText}`);
+      logger.error('LATE API error:', {
+        status: lateResponse.status,
+        body: errorText.slice(0, 2000),
+        platforms: platforms.map((p) => p.platform),
+      });
+      // Show the reason (e.g. Instagram rejecting the media) instead of a bare "failed"
+      return NextResponse.json(
+        {
+          error: `Not scheduled: ${zernioErrorMessage(lateResponse.status, errorText)}`,
+          code: 'zernio_error',
+          zernioStatus: lateResponse.status,
+        },
+        { status: lateResponse.status >= 500 ? 502 : 400 }
+      );
     }
     
-    const lateData = await lateResponse.json();
-    const latePostId = lateData.post?._id || lateData.id || lateData.postId || lateData.latePostId || null;
+    const lateData = (await lateResponse.json().catch(() => ({}))) as Record<string, unknown>;
+    const lateDataPost = lateData.post as { _id?: string } | undefined;
+    const latePostId =
+      lateDataPost?._id ||
+      (lateData.id as string | undefined) ||
+      (lateData.postId as string | undefined) ||
+      (lateData.latePostId as string | undefined) ||
+      null;
 
     logger.debug('LATE response data', {
       latePostId,
+      status: lateResponse.status,
       lateData
     });
 
-    // Save late_post_id and platforms to calendar_scheduled_posts. A post can be
-    // scheduled to one platform at a time, so add to the platforms it's already
-    // scheduled to rather than replacing them.
+    // Platforms publish independently: keep the accounts that went through, report the rest
+    const { scheduledAccounts, failedPlatforms } = splitAccountsByOutcome(requestedAccounts, platformOutcomes(lateData));
+
+    if (scheduledAccounts.length === 0) {
+      logger.error('Zernio failed every platform of the post', { latePostId, failedPlatforms });
+      return NextResponse.json(
+        {
+          error: `Not posted: ${failedPlatforms.map((f) => `${f.name} (${f.platform}): ${f.error}`).join('; ')}`,
+          code: 'zernio_platforms_failed',
+          failedPlatforms,
+        },
+        { status: 502 }
+      );
+    }
+    if (failedPlatforms.length > 0) {
+      logger.warn('Zernio failed some platforms of the post', { latePostId, failedPlatforms });
+    }
+
+    // Save late_post_id and platforms to calendar_scheduled_posts. A post may already be
+    // scheduled to other platforms by an earlier send, so add to the platforms it's
+    // already scheduled to rather than replacing them.
     const { data: existingPost } = await supabase
       .from('calendar_scheduled_posts')
       .select('platforms_scheduled')
@@ -306,7 +357,7 @@ export async function POST(request: NextRequest) {
       .single();
     const platformsScheduled = Array.from(new Set([
       ...((existingPost?.platforms_scheduled as string[] | null) ?? []),
-      ...selectedAccounts.map((a: { platform: string }) => a.platform),
+      ...scheduledAccounts.map((a) => a.platform),
     ].map((p: string) => p.toLowerCase())));
 
     const { error: updateError } = await supabase
@@ -352,10 +403,10 @@ export async function POST(request: NextRequest) {
         actor,
         caption: finalContent,
         captionVersion: sentVersion,
-        note: `${isPastDue ? 'Posted now' : `Scheduled for ${localDateTime}`} to ${selectedAccounts
-          .map((a: { platform: string; username?: string; displayName?: string }) => a.displayName || a.username || a.platform)
-          .join(', ')}`,
-        snapshot: { late_post_id: latePostId, platforms: selectedAccounts.map((a: { platform: string }) => a.platform) },
+        note: `${isPastDue ? 'Posted now' : `Scheduled for ${localDateTime}`} to ${scheduledAccounts
+          .map((a) => a.displayName || a.username || a.platform)
+          .join(', ')}${failedPlatforms.length ? ` (failed: ${failedPlatforms.map((f) => `${f.name}: ${f.error}`).join('; ')})` : ''}`,
+        snapshot: { late_post_id: latePostId, platforms: scheduledAccounts.map((a) => a.platform) },
       });
     } catch (historyError) {
       logger.error('Failed to record send in post history:', historyError);
@@ -379,7 +430,7 @@ export async function POST(request: NextRequest) {
         client_id: clientId,
         post_id: postId,
         scheduled_time: localDateTime,
-        account_ids: selectedAccounts.map((a: { _id: string }) => a._id),
+        account_ids: scheduledAccounts.map((a) => a._id),
         status: 'scheduled',
         late_post_id: latePostId,
         image_url: calendarPost?.image_url || null // Preserve image_url from calendar post
@@ -398,7 +449,10 @@ export async function POST(request: NextRequest) {
       latePostId: latePostId,
       late_post_id: latePostId,
       id: latePostId,
-      platforms_scheduled: platformsScheduled
+      platforms_scheduled: platformsScheduled,
+      scheduledAccountIds: scheduledAccounts.map((a) => a._id),
+      // Accounts Zernio couldn't take (the others are scheduled)
+      failedPlatforms,
     });
 
   } catch (error) {

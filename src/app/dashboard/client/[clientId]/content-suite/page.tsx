@@ -1069,13 +1069,20 @@ function ContentSuiteContent({
   const [transcribingTov, setTranscribingTov] = useState(false)
 
   // Handler for scheduling posts via modal
-  const handleScheduleFromModal = async (date: string, time: string, platform: Platform) => {
-    // No images = a text-only post (e.g. copy + an article link); some platforms need media
-    const isTextOnly = !uploadedImages || uploadedImages.length === 0
-    if (isTextOnly && ['instagram', 'tiktok', 'youtube'].includes(String(platform.type).toLowerCase())) {
-      alert(`${platform.name} posts need a photo or video. Upload one first, or post this to Facebook, LinkedIn or X.`)
+  // Every selected account goes into one Zernio post (e.g. Facebook + Instagram together)
+  const handleScheduleFromModal = async (date: string, time: string, selectedPlatforms: Platform[]) => {
+    if (selectedPlatforms.length === 0) {
+      alert('Pick at least one account to schedule to')
       return
     }
+    // No images = a text-only post (e.g. copy + an article link); some platforms need media
+    const isTextOnly = !uploadedImages || uploadedImages.length === 0
+    const needMedia = selectedPlatforms.filter(p => ['instagram', 'tiktok', 'youtube'].includes(String(p.type).toLowerCase()))
+    if (isTextOnly && needMedia.length > 0) {
+      alert(`${needMedia.map(p => p.name).join(', ')} ${needMedia.length > 1 ? 'need' : 'needs'} a photo or video. Upload one first, or post this to Facebook, LinkedIn or X only.`)
+      return
+    }
+    const platformNames = selectedPlatforms.map(p => p.name).join(', ')
 
     const selectedCaption = selectedCaptions.length > 0
       ? captions.find(cap => cap.id === selectedCaptions[0])?.text
@@ -1176,14 +1183,12 @@ function ContentSuiteContent({
       const scheduledTimeStr = `${hour24.toString().padStart(2, '0')}:${minute24.toString().padStart(2, '0')}:00`
       const scheduledDateTimeStr = `${scheduledDateStr}T${scheduledTimeStr}`
 
-      // Step 3: Find the account for the selected platform
-      const selectedAccount = connectedAccounts.find(acc => 
-        acc._id === platform.id || (acc.platform === platform.type && acc._id === platform.id)
-      )
-
-      if (!selectedAccount) {
-        throw new Error(`No account found for ${platform.name}`)
-      }
+      // Step 3: Find the selected accounts (by account id: a client can have two on one platform)
+      const selectedAccounts = selectedPlatforms.map(p => {
+        const account = connectedAccounts.find(acc => acc._id === p.id)
+        if (!account) throw new Error(`No account found for ${p.name}`)
+        return account
+      })
 
       // Step 4: Add to calendar database FIRST (so we have a real UUID postId)
       const scheduledTime = `${hour24.toString().padStart(2, '0')}:${minute24.toString().padStart(2, '0')}`
@@ -1237,7 +1242,7 @@ function ContentSuiteContent({
           caption: selectedCaption,
           lateMediaUrl: lateMediaUrl,
           scheduledDateTime: scheduledDateTimeStr,
-          selectedAccounts: [selectedAccount],
+          selectedAccounts,
           clientId: clientId
         })
       })
@@ -1252,19 +1257,26 @@ function ContentSuiteContent({
           return
         }
 
-        const errorText = await scheduleResponse.text()
-        console.error('LATE scheduling error:', errorText)
-        throw new Error('Failed to schedule post via LATE')
+        const errorBody = await scheduleResponse.json().catch(() => null)
+        console.error('LATE scheduling error:', errorBody)
+        throw new Error(errorBody?.error || 'Failed to schedule post via LATE')
       }
 
       const scheduleResult = await scheduleResponse.json()
       console.log('✅ Post scheduled successfully via LATE API')
+      const failed: Array<{ name: string; platform: string; error: string }> = scheduleResult.failedPlatforms ?? []
 
       // Close modal and show success
       setIsScheduleModalOpen(false)
       await clearEditorDraft()
       // Note: message state is in parent, so we'll use alert for now
-      alert(`Post scheduled successfully for ${date} at ${time} to ${platform.name}!`)
+      if (failed.length > 0) {
+        const scheduledIds: string[] = scheduleResult.scheduledAccountIds ?? []
+        const okNames = selectedPlatforms.filter(p => scheduledIds.includes(p.id)).map(p => p.name).join(', ')
+        alert(`Post scheduled for ${date} at ${time} to ${okNames || 'some accounts'}, but not to:\n${failed.map(f => `• ${f.name} (${f.platform}): ${f.error}`).join('\n')}`)
+      } else {
+        alert(`Post scheduled successfully for ${date} at ${time} to ${platformNames}!`)
+      }
 
     } catch (error) {
       console.error('Error scheduling post:', error)

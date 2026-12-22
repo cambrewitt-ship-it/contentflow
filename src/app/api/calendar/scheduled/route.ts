@@ -5,7 +5,7 @@ import { createSupabaseWithToken, createSupabaseAdmin } from '@/lib/supabaseServ
 import { uuidSchema } from '@/lib/validators';
 import { markOnboardingStep } from '@/lib/onboardingHelpers';
 import { TARGET_PLATFORM_IDS, normalizeTargetPlatforms } from '@/lib/targetPlatforms';
-import { syncLateSchedule, zernioPostState } from '@/lib/lateReschedule';
+import { deleteZernioPosts, syncLateSchedule, zernioPostIdsForPost } from '@/lib/lateReschedule';
 import { actorStamp, agencyActor, isMissingSchema, syncZernioCaptionAfterResponse, updateCalendarPost } from '@/lib/postHistory';
 
 const booleanStringSchema = z
@@ -693,47 +693,14 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
     
-    // Delete from LATE if applicable
-    if (post.late_post_id) {
-      logger.info(`🗑️ Deleting post ${postId} from LATE (late_post_id: ${post.late_post_id})`);
-      
-      if (!process.env.LATE_API_KEY) {
-        logger.error('❌ LATE_API_KEY not configured');
-        return NextResponse.json({ error: 'LATE API key not configured' }, { status: 500 });
-      }
-
-      try {
-        const lateResponse = await fetch(`https://getlate.dev/api/v1/posts/${post.late_post_id}`, {
-          method: 'DELETE',
-          headers: {
-            'Authorization': `Bearer ${process.env.LATE_API_KEY}`,
-            'Content-Type': 'application/json'
-          }
-        });
-
-        logger.info(`📡 LATE delete response status for ${post.late_post_id}:`, lateResponse.status);
-
-        if (!lateResponse.ok) {
-          const errorText = await lateResponse.text();
-          // Zernio refuses deletes for posts it no longer has (e.g. deleted already) or
-          // that already published/failed. Those are safe to remove from the calendar;
-          // only a post that would still publish has to stay until Zernio lets it go.
-          const state = await zernioPostState(post.late_post_id);
-          if (state === 'scheduled' || state === 'unknown') {
-            logger.error(`❌ Failed to delete from LATE (${post.late_post_id}):`, errorText);
-            return NextResponse.json({
-              error: 'Could not remove this post from the social scheduler, so it would still publish. Please try again.',
-              details: errorText
-            }, { status: 502 });
-          }
-          logger.warn(`LATE delete refused for ${post.late_post_id} (${state}); removing from the calendar only`);
-        }
-      } catch (lateError) {
-        logger.error(`💥 Error deleting post from LATE (${post.late_post_id}):`, lateError);
-        return NextResponse.json({ 
-          error: 'Failed to delete from LATE',
-          details: lateError instanceof Error ? lateError.message : 'Unknown error'
-        }, { status: 500 });
+    // Delete from LATE if applicable: every Zernio post made from this one (a post sent
+    // to each platform separately has one per send). Ownership is verified above.
+    const latePostIds = await zernioPostIdsForPost(createSupabaseAdmin(), postId, post.late_post_id);
+    if (latePostIds.length > 0) {
+      logger.info(`🗑️ Deleting post ${postId} from LATE (${latePostIds.join(', ')})`);
+      const lateDelete = await deleteZernioPosts(latePostIds);
+      if (!lateDelete.ok) {
+        return NextResponse.json({ error: lateDelete.error, details: lateDelete.details }, { status: lateDelete.status });
       }
     } else {
       logger.info(`⚠️ No late_post_id found for post ${postId}, skipping LATE deletion`);

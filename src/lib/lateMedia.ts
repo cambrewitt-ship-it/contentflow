@@ -290,24 +290,20 @@ export async function toLateMediaItem(mediaUrl: string): Promise<{ type: 'image'
     return { type: looksLikeVideo ? 'video' : 'image', url: mediaUrl };
   }
 
+  // Videos go to Zernio straight from our public storage: re-hosting means holding the whole
+  // file in memory, which can crash the function for a long video
+  if (looksLikeVideo) return { type: 'video', url: mediaUrl };
+
   const response = await fetch(mediaUrl);
   if (!response.ok) {
     throw new LateUploadError('Failed to fetch media from URL', 400, `${response.status} ${response.statusText}`);
   }
   const contentType = response.headers.get('content-type') || '';
-  const isVideo = contentType.startsWith('video/') || looksLikeVideo;
-  const buffer = Buffer.from(await response.arrayBuffer());
-  try {
-    const url = await uploadBufferToLate(buffer, contentType || (isVideo ? 'video/mp4' : 'image/jpeg'), isVideo);
-    return { type: isVideo ? 'video' : 'image', url };
-  } catch (error) {
-    // Zernio accepts any publicly reachable HTTPS URL, so a video can still go out from our storage
-    if (isVideo) {
-      logger.warn('Re-hosting video on LATE failed, passing the public URL instead', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return { type: 'video', url: mediaUrl };
-    }
-    throw error;
+  if (contentType.toLowerCase().startsWith('video/')) {
+    await response.body?.cancel().catch(() => {});
+    return { type: 'video', url: mediaUrl };
   }
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const url = await uploadBufferToLate(buffer, contentType || 'image/jpeg', false);
+  return { type: 'image', url };
 }

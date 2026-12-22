@@ -231,6 +231,8 @@ export function PostHistory({ postId, getAccessToken, refreshKey }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [setupMessage, setSetupMessage] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  // Collapsed by default so the post modal stays short; the header still shows the count
+  const [open, setOpen] = useState(false);
   const [compareFrom, setCompareFrom] = useState<string>('');
   const [compareTo, setCompareTo] = useState<string>('');
 
@@ -295,7 +297,12 @@ export function PostHistory({ postId, getAccessToken, refreshKey }: Props) {
 
   return (
     <div className="space-y-3 border-t border-gray-100 pt-4">
-      <div className="flex items-center gap-2">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 text-left"
+      >
         <History className="h-4 w-4 text-gray-400" />
         <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">
           History
@@ -303,12 +310,27 @@ export function PostHistory({ postId, getAccessToken, refreshKey }: Props) {
             <span className="ml-1.5 rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-500">{versions.length}</span>
           )}
         </p>
-        {current?.caption_version ? (
-          <span className="ml-auto text-[11px] text-gray-500">Current caption: version {current.caption_version}</span>
-        ) : null}
-      </div>
+        <span className="ml-auto flex items-center gap-1.5 text-[11px] text-gray-500">
+          {current?.caption_version ? <span>Current caption: version {current.caption_version}</span> : null}
+          {open ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
+        </span>
+      </button>
 
-      {loading ? (
+      {!open ? (
+        // Closed: only the warning that the sent copy is out of date, since it needs action
+        !loading && sentMismatch ? (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="flex w-full items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-left"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600" />
+            <span className="text-xs font-medium text-amber-900">
+              Sent to Zernio with version {current?.sent_caption_version ?? '?'} — the caption has changed since. Open history to see what changed.
+            </span>
+          </button>
+        ) : null
+      ) : loading ? (
         <div className="flex items-center gap-2 text-sm text-gray-400">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading history...
         </div>

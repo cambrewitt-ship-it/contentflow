@@ -10,6 +10,16 @@ const compat = new FlatCompat({
 });
 
 const eslintConfig = [
+  {
+    ignores: [
+      ".next/**",
+      "out/**",
+      "build/**",
+      "next-env.d.ts",
+      // Old notes, scripts and code copies kept for reference only (see docs/archive/README.md)
+      "docs/archive/**",
+    ],
+  },
   ...compat.extends("next/core-web-vitals", "next/typescript"),
   {
     rules: {
@@ -28,5 +38,11 @@ const eslintConfig = [
     }
   }
 ];
+
+// Plain Node scripts (run with `node scripts/x.js`) use CommonJS require()
+eslintConfig.push({
+  files: ["scripts/**/*.js"],
+  rules: { "@typescript-eslint/no-require-imports": "off" },
+});
 
 export default eslintConfig;

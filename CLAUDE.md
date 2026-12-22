@@ -1,5 +1,41 @@
 # ContentFlow — notes for AI assistants and contributors
 
+The owner is not a developer: explain what changed and what it means for users in plain English.
+
+## Read the docs before touching code, and keep them current
+
+The living docs are in `docs/`. They're how the next session learns what this one did, so updating
+them is part of every change, not a follow-up. Code is the source of truth: if a doc disagrees with
+the code, fix the doc in the same change.
+
+| Doc | Read it when | Update it (same commit) when |
+|---|---|---|
+| `docs/ARCHITECTURE.md` | Starting any task; before writing a helper (check "Shared helpers you must reuse") | You add a service, folder, cron, env var or shared helper |
+| `docs/DATA.md` | Touching the database, a table, or anything that creates, moves, approves or sends posts | You add/change a table, column, trigger, bucket or data flow; a migration is run in Supabase (mark it in the migrations log) |
+| `docs/DECISIONS.md` | Before changing or "cleaning up" something that looks odd | You make a choice a later session might undo (next free number at the top of the file) |
+| `docs/BUGS.md` | Debugging anything (has it happened before?); before changing a listed fragile area | You fix a bug (add an entry), or find one you don't fix (add it under Open) |
+| `docs/CHANGELOG.md` | You need recent history | Any user-visible change or fix: one plain-English line |
+
+- Reuse before you write: search for an existing helper before adding a new one.
+- Every API route checks access itself (`requireAuth`/`requireClientOwnership`, a share token, the cron secret or a
+  webhook signature): the middleware only rate-limits `/api/` (docs/DECISIONS.md D-036). A route without a check is open to anyone.
+- `docs/archive/` is old notes, SQL and scripts kept for reference. Often wrong: never follow it as
+  current, never run anything from it. Setup guides that are still current live in `docs/setup/`.
+- Feature rules stay in the sections below. Keep this file to rules; put detail in `docs/`.
+
+## Checks that must pass
+
+Run these before committing. GitHub runs the same on every push and pull request (`.github/workflows/ci.yml`).
+
+- `npm test` — unit tests (Vitest; `src/**/*.test.ts`, next to the code they test). When you change logic
+  that matters (scheduling, time zones, public routes, captions, credits), add or update a test. Keep that
+  logic in `src/lib/` rather than inside a route file, so it can be tested (e.g. `src/lib/zernioSchedule.ts`).
+- `npm run typecheck` — fails on any **new** TypeScript error. The app has old errors, listed per file in
+  `scripts/type-errors-baseline.json`; never raise the baseline to get a pass. After fixing old errors, run
+  `npm run typecheck -- --update`. This matters because `next build` ignores type errors (`next.config.ts`).
+- `npm run lint` — ESLint; errors fail, warnings don't.
+- `npm run build` — CI builds with placeholder env vars (see the workflow).
+
 ## LATE is now Zernio
 
 Our social media posting/connection provider **LATE (getlate.dev) has been renamed
@@ -39,11 +75,17 @@ the whole codebase (and Vercel env vars).
   `src/lib/returnPath.ts`). It forwards signed-in users to the dashboard and
   shows the result to browsers without a session (e.g. the Instagram/Facebook
   in-app browser), so connecting an account never ends on the login screen.
-  Keep it that way for any new platform callback, and keep both callbacks and
-  `/oauth/complete` in the middleware's public lists.
+  Keep it that way for any new platform callback, and keep `/oauth/complete` in the public pages list
+  (`src/lib/publicRoutes.ts`, pinned by its test). The callbacks are API routes, which the middleware never login-checks.
 - Accounts are named with `src/lib/socialAccounts.ts` (Zernio sends `displayName`/`username`, not `name`):
   overview tiles, `/connect-platforms`, calendar Schedule buttons, the post modal, Content Suite and approval emails.
   A client can have two accounts on one platform, so select/schedule by account `_id`, never by platform.
+- Scheduling to several accounts at once (Facebook + Instagram, etc.): the calendar toolbar, the calendar post modal
+  and Content Suite let you tick one or more accounts, and `/api/late/schedule-post` sends **one** Zernio post with
+  all of them in `platforms[]`. Platforms publish independently: the route returns `failedPlatforms` (with Zernio's
+  reason) for any account Zernio didn't take, and a readable `error` when Zernio rejects the whole post. A calendar
+  post sent to platforms one at a time has a Zernio post per send (`scheduled_posts`): moving or deleting it must go
+  through `zernioPostIdsForPost` / `deleteZernioPosts` (`src/lib/lateReschedule.ts`) so none is left behind.
 - `ConnectedAccountsList` (overview + `/connect-platforms`) lists each account with Remove →
   `POST /api/late/disconnect-account` → Zernio `DELETE /v1/accounts/{id}` (only accounts on the client's own
   profile; Zernio keeps it 1h, reconnecting in that window restores it with its scheduled posts).
@@ -62,7 +104,7 @@ the whole codebase (and Vercel env vars).
   `src/components/brand-kit/` — on the client dashboard and in the editor's Brand tab.
 - Uploaded fonts are loaded with the FontFace API (CSP `font-src` doesn't allow
   storage URLs). Previews of a font in the DOM need `fontPreview()` from
-  `image-editor/fonts.ts`, because globals.css forces Poppins on `*` with `!important`.
+  `image-editor/fonts.ts`, because globals.css forces the UI font (Geist) on `*` with `!important`.
 
 ## Caption @mentions and #hashtags
 
@@ -141,7 +183,7 @@ the whole codebase (and Vercel env vars).
 - Monthly client reports: `client_reports` (migrations/035-client-reports.sql), built by
   `src/lib/analytics/reports.ts` (month totals from Zernio, the month's posts from the snapshot, an
   AI-written plain-English summary), frozen per month with a `share_token`. Public page
-  `/report/[token]` + `/api/reports/[token]` (in the middleware's public lists, noindex), printable
+  `/report/[token]` + `/api/reports/[token]` (`/report/` is a public page prefix in `src/lib/publicRoutes.ts`; the API checks the token; noindex), printable
   to PDF. Agency UI: "Monthly reports" card on the Analytics page. `/api/cron/monthly-reports` builds
   last month's for every connected client on the 1st and sends a `monthly_report_ready` notification.
 
@@ -171,14 +213,14 @@ the whole codebase (and Vercel env vars).
   (`syncAdThread`); tracked ad posts re-sync with every comments refresh. Ads can also be added by pasting a
   Facebook post link/ID (`/api/clients/[clientId]/comments/ad-posts`). Zernio's own ad listing (`platform=metaads`,
   `/v1/ads/...`) needs a Meta Ads connection, which the app doesn't have.
-- Cron routes are public at the middleware (`/api/cron/`) and guarded by `rejectUnauthorizedCron`
+- Cron routes, like all API routes, aren't login-checked by the middleware; they're guarded by `rejectUnauthorizedCron`
   (`src/lib/cronAuth.ts`): production requires `CRON_SECRET`.
 
 ## Competitor Research
 
 - Sidebar → Engage → Competitor Research (`/dashboard/client/[clientId]/competitor-research`,
   `src/components/CompetitorResearch*.tsx`, logic in `src/lib/competitor-research/`). Setup and env vars:
-  `COMPETITOR_RESEARCH_SETUP.md`; tables in migrations/039 and 040 (run by hand in Supabase).
+  `docs/setup/COMPETITOR_RESEARCH_SETUP.md`; tables in migrations/039 and 040 (run by hand in Supabase).
 - Each client has a niche profile (`clients.research_profile`: category, location, language, keywords, trend search
   on/off) and up to 15 tracked Instagram/TikTok accounts (`competitor_accounts`). A run (`runCompetitorResearch`,
   continued with `after()`) pulls 90 days of posts, ranks them against each account's own median, has the vision
@@ -208,7 +250,7 @@ the whole codebase (and Vercel env vars).
   (`posts-by-token` returns each post's thread). Written approval feedback must go there via
   `recordFeedbackComment` (`src/lib/postComments.ts`) — `client_feedback` and `post_approvals.client_comments`
   are single values that later status changes overwrite, so feedback saved only there goes missing.
-- Footer "Stop these emails" → public `/api/approval-watchers/unsubscribe` (token; in the middleware's public list).
+- Footer "Stop these emails" → public `/api/approval-watchers/unsubscribe` (checks its token itself).
 
 ## Post version history and "sent with this copy"
 

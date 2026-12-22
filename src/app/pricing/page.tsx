@@ -560,7 +560,7 @@ function PricingPageContent() {
 
                 {tier.features && tier.features.length > 0 && (
                   <>
-                    <h4 className="mb-2 text-sm font-semibold text-gray-900">What's included:</h4>
+                    <h4 className="mb-2 text-sm font-semibold text-gray-900">What’s included:</h4>
                     <ul className="mb-8 space-y-4">
                       {tier.features.map((feature, index) => {
                         const parts = feature.split('—');

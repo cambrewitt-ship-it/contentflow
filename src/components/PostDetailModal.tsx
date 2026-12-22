@@ -278,7 +278,7 @@ export function PostDetailModal({
           {/* Action buttons — below comment box */}
           {isMyTurn && !actionSuccess && (
             <div className="space-y-3 p-4 rounded-lg border border-border bg-muted/30">
-              <p className="text-sm font-medium">It's your turn to review</p>
+              <p className="text-sm font-medium">It’s your turn to review</p>
 
               {showCommentInput && (
                 <div>

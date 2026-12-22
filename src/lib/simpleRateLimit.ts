@@ -1,77 +1,68 @@
 import { NextRequest, NextResponse } from 'next/server';
 import logger from '@/lib/logger';
 
-// Simple in-memory rate limiting as fallback
+// In-memory rate limiting, run by the middleware on every /api/ request. Counts live in
+// each server instance's memory, so they are per instance, not global.
 interface RateLimitEntry {
   count: number;
   resetTime: number;
+  /** The tier's window when the entry was made; a changed window starts a fresh count. */
+  windowMs: number;
 }
 
 const rateLimitStore = new Map<string, RateLimitEntry>();
 
-// Simple rate limit configurations
-const rateLimits = {
-  ai: { requests: 20, windowMs: 60 * 60 * 1000 }, // 20 per hour
-  authenticated: { requests: 1000, windowMs: 15 * 60 * 1000 }, // 1000 per 15 min - Increased for normal app usage
-  public: { requests: 10, windowMs: 15 * 60 * 1000 }, // 10 per 15 min
-  portal: { requests: 20, windowMs: 60 * 60 * 1000 }, // 20 per hour
-  portalAuth: { requests: 120, windowMs: 60 * 60 * 1000 }, // 120 per hour (2/min — nav, refresh, strict-mode)
-  auth: { requests: 20, windowMs: 15 * 60 * 1000 }, // 20 per 15 min
-  webhook: { requests: 1000, windowMs: 60 * 60 * 1000 }, // 1000 per hour - High limit for Stripe webhooks
+const FIFTEEN_MINUTES = 15 * 60 * 1000;
+const ONE_HOUR = 60 * 60 * 1000;
+
+// Limits per identifier (user id from the Bearer token, else portal token, else IP).
+// Sized for real use, not just bursts: the portal polls /api/portal/changes every 10s
+// (90 requests per 15 min while it's open), and pages with many videos request each one.
+export const rateLimits = {
+  ai: { requests: 100, windowMs: ONE_HOUR }, // AI generation (credits are the real cost control)
+  authenticated: { requests: 1000, windowMs: FIFTEEN_MINUTES }, // signed-in dashboard app
+  public: { requests: 10, windowMs: FIFTEEN_MINUTES }, // open forms anyone can spam (contact)
+  portal: { requests: 600, windowMs: FIFTEEN_MINUTES }, // client portal, approval links, shared previews
+  media: { requests: 2000, windowMs: FIFTEEN_MINUTES }, // video/file streaming, one request per player
+  portalAuth: { requests: 120, windowMs: ONE_HOUR }, // portal token checks, shared reports
+  auth: { requests: 20, windowMs: FIFTEEN_MINUTES }, // login/signup/password reset (brute force)
+  webhook: { requests: 1000, windowMs: ONE_HOUR }, // Stripe/Zernio webhooks, crons
 };
 
 export type RateLimitTier = keyof typeof rateLimits;
 
-// Route patterns
-const routePatterns: Record<string, RateLimitTier> = {
-  '/api/stripe/webhook': 'webhook', // Stripe webhooks need high limits (must be before /api/stripe)
-  '/api/late/webhook': 'webhook',   // Zernio webhooks (must be before /api/late)
-  '/api/cron': 'webhook',           // Scheduled jobs
-  '/api/stripe': 'authenticated',   // All other Stripe calls — per-user, high limit
-  '/api/ai': 'ai',
-  '/api/analyze-website-temp': 'ai',
-  '/api/auth': 'auth',
-  '/auth/login': 'auth',
-  '/auth/signup': 'auth',
-  '/auth/callback': 'auth',
-  '/api/portal/validate': 'portalAuth',
-  '/api/portal': 'portal',
-  '/portal': 'portal',
-  '/api/clients': 'authenticated',
-  '/api/projects': 'authenticated',
-  '/api/late': 'authenticated',
-  '/api/calendar': 'authenticated',
-  '/api/upload-media': 'authenticated',
-  '/api/autopilot': 'authenticated',
-  // Rest of the logged-in dashboard app — these were previously falling through
-  // to the 'public' tier (10 req/15min, shared across all users) which caused
-  // spurious 429s during normal use (e.g. tagging posts, loading the calendar).
-  '/api/posts-by-id': 'authenticated',
-  '/api/posts': 'authenticated',
-  '/api/tags': 'authenticated',
-  '/api/media-gallery': 'authenticated',
-  '/api/events': 'authenticated',
-  '/api/workflow-templates': 'authenticated',
-  '/api/agency': 'authenticated',
-  '/api/notifications': 'authenticated',
-  '/api/post-approvals': 'authenticated',
-  '/api/onboarding': 'authenticated',
-  '/api/schedulePost': 'authenticated',
-  '/api/ingest': 'authenticated',
-  '/api/analytics': 'authenticated',
-  // Shared monthly report links (no login, read-only)
-  '/api/reports': 'portalAuth',
-  '/api': 'public',
-};
+// Route prefixes, matched whole path segment at a time ('/api/media' doesn't match
+// '/api/media-gallery'), first match wins, so specific routes go before their parents.
+// Any /api route not listed is 'authenticated': list a route here only if it needs a
+// different tier (see docs/BUGS.md B-001 and B-034 for what happens otherwise).
+const routePatterns: Array<[string, RateLimitTier]> = [
+  ['/api/stripe/webhook', 'webhook'],
+  ['/api/late/webhook', 'webhook'], // Zernio webhooks
+  ['/api/cron', 'webhook'], // Scheduled jobs from GitHub Actions
+  ['/api/ai', 'ai'],
+  ['/api/ai-assist', 'ai'],
+  ['/api/analyze-website-temp', 'ai'],
+  ['/api/auth', 'auth'],
+  ['/api/portal/validate', 'portalAuth'],
+  ['/api/portal', 'portal'],
+  ['/api/approval-sessions', 'portal'], // approval links (signed-out clients)
+  ['/api/preview-share', 'portal'], // shared social previews (signed-out visitors)
+  ['/api/reports', 'portalAuth'], // shared monthly reports (no login, read-only)
+  ['/api/media', 'media'], // /api/media/playable: every video player in the portal, approval links and calendar
+  ['/api/contact', 'public'],
+];
+
+function matchesPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
 
 export function getRateLimitTier(pathname: string): RateLimitTier {
-  for (const [pattern, tier] of Object.entries(routePatterns)) {
-    if (pathname.startsWith(pattern)) {
-      return tier;
-    }
+  for (const [pattern, tier] of routePatterns) {
+    if (matchesPrefix(pathname, pattern)) return tier;
   }
-  return 'public';
+  return 'authenticated';
 }
+
 
 // Decode the `sub` (user id) claim out of a JWT payload without verifying its
 // signature — fine here since this is only used to bucket rate-limit counters
@@ -147,41 +138,22 @@ export function clearRateLimit(identifier?: string, tier?: RateLimitTier) {
 }
 
 export function checkSimpleRateLimit(
-  request: NextRequest,
   tier: RateLimitTier,
-  identifier: string
+  identifier: string,
+  now: number = Date.now()
 ): { success: boolean; limit: number; remaining: number; reset: Date } {
   const config = rateLimits[tier];
-  const now = Date.now();
   const key = `${tier}:${identifier}`;
-  
-  // Clean up expired entries (more aggressive cleanup)
+
+  // Drop expired entries so the map doesn't grow forever
   for (const [k, v] of rateLimitStore.entries()) {
-    if (v.resetTime < now) {
-      rateLimitStore.delete(k);
-    }
+    if (v.resetTime <= now) rateLimitStore.delete(k);
   }
-  
-  // Check if entry exists but config changed (different limit)
+
   const entry = rateLimitStore.get(key);
-  if (entry) {
-    // If the stored entry has different window, it's stale - delete it
-    const expectedResetTime = Math.floor(entry.resetTime / config.windowMs) * config.windowMs;
-    if (Math.abs(expectedResetTime - entry.resetTime) > 60000) { // More than 1 minute difference
-      logger.info(`🧹 Clearing stale rate limit entry for ${key} due to config change`);
-      rateLimitStore.delete(key);
-    }
-  }
-  
-  const currentEntry = rateLimitStore.get(key);
-  
-  if (!currentEntry) {
-    // First request
-    rateLimitStore.set(key, {
-      count: 1,
-      resetTime: now + config.windowMs,
-    });
-    
+  // No count yet, or the tier's window changed since it started (a deploy with new limits): start fresh
+  if (!entry || entry.windowMs !== config.windowMs) {
+    rateLimitStore.set(key, { count: 1, resetTime: now + config.windowMs, windowMs: config.windowMs });
     return {
       success: true,
       limit: config.requests,
@@ -189,41 +161,17 @@ export function checkSimpleRateLimit(
       reset: new Date(now + config.windowMs),
     };
   }
-  
-  if (currentEntry.resetTime < now) {
-    // Window expired, reset
-    rateLimitStore.set(key, {
-      count: 1,
-      resetTime: now + config.windowMs,
-    });
-    
-    return {
-      success: true,
-      limit: config.requests,
-      remaining: config.requests - 1,
-      reset: new Date(now + config.windowMs),
-    };
+
+  if (entry.count >= config.requests) {
+    return { success: false, limit: config.requests, remaining: 0, reset: new Date(entry.resetTime) };
   }
-  
-  if (currentEntry.count >= config.requests) {
-    // Rate limit exceeded
-    return {
-      success: false,
-      limit: config.requests,
-      remaining: 0,
-      reset: new Date(currentEntry.resetTime),
-    };
-  }
-  
-  // Increment count
-  currentEntry.count++;
-  rateLimitStore.set(key, currentEntry);
-  
+
+  entry.count++;
   return {
     success: true,
     limit: config.requests,
-    remaining: config.requests - currentEntry.count,
-    reset: new Date(currentEntry.resetTime),
+    remaining: config.requests - entry.count,
+    reset: new Date(entry.resetTime),
   };
 }
 
@@ -266,7 +214,7 @@ export async function simpleRateLimitMiddleware(request: NextRequest): Promise<N
     // claim when present, so every tier gets its own bucket per user.
     const identifier = getClientIdentifier(request);
 
-    const result = checkSimpleRateLimit(request, tier, identifier);
+    const result = checkSimpleRateLimit(tier, identifier);
 
     if (!result.success) {
       logger.warn(`🚫 Rate limit exceeded for ${tier} tier:`, {

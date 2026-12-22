@@ -120,7 +120,7 @@ export function ApprovalPipeline({ steps, activePartyId }: ApprovalPipelineProps
                 )}
                 {step.comments && (
                   <p className="text-xs text-foreground mt-1 bg-muted rounded px-2 py-1">
-                    "{step.comments}"
+                    “{step.comments}”
                   </p>
                 )}
               </div>

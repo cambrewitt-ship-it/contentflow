@@ -60,6 +60,77 @@ export async function zernioPostState(latePostId: string): Promise<'scheduled' |
   }
 }
 
+/**
+ * Every Zernio (LATE) post made from one calendar post. A post scheduled to all its
+ * platforms at once is one Zernio post; one sent to each platform separately is one per
+ * send. `late_post_id` only holds the latest, so the rest come from `scheduled_posts`.
+ */
+export async function zernioPostIdsForPost(
+  supabase: SupabaseClient,
+  postId: string,
+  latePostId?: string | null
+): Promise<string[]> {
+  const ids = new Set<string>();
+  if (latePostId) ids.add(String(latePostId));
+  const { data: rows, error } = await supabase
+    .from('scheduled_posts')
+    .select('late_post_id')
+    .eq('post_id', postId);
+  if (error) logger.warn('Could not read the Zernio posts made from this post', { postId, error: error.message });
+  for (const row of (rows ?? []) as Array<{ late_post_id?: string | null }>) {
+    if (row.late_post_id) ids.add(String(row.late_post_id));
+  }
+  return Array.from(ids);
+}
+
+export type ZernioDeleteResult = { ok: true } | { ok: false; status: number; error: string; details?: string };
+
+/**
+ * Delete Zernio posts before their calendar post goes. A post Zernio refuses to delete
+ * because it no longer has it, or because it already published/failed, is fine to leave;
+ * one that would still publish stops the delete.
+ */
+export async function deleteZernioPosts(latePostIds: string[]): Promise<ZernioDeleteResult> {
+  if (latePostIds.length === 0) return { ok: true };
+  if (!process.env.LATE_API_KEY) {
+    logger.error('LATE_API_KEY not configured');
+    return { ok: false, status: 500, error: 'LATE API key not configured' };
+  }
+  for (const latePostId of latePostIds) {
+    try {
+      const response = await fetch(`https://getlate.dev/api/v1/posts/${latePostId}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${process.env.LATE_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      if (response.ok) continue;
+      const details = await response.text().catch(() => '');
+      const state = await zernioPostState(latePostId);
+      if (state === 'scheduled' || state === 'unknown') {
+        logger.error(`Failed to delete post ${latePostId} from LATE:`, details);
+        return {
+          ok: false,
+          status: 502,
+          error: 'Could not remove this post from the social scheduler, so it would still publish. Please try again.',
+          details,
+        };
+      }
+      logger.warn(`LATE delete refused for ${latePostId} (${state}); removing from the calendar only`);
+    } catch (error) {
+      logger.error(`Error deleting post ${latePostId} from LATE:`, error);
+      return {
+        ok: false,
+        status: 500,
+        error: 'Failed to delete from LATE',
+        details: error instanceof Error ? error.message : 'Unknown error',
+      };
+    }
+  }
+  return { ok: true };
+}
+
 export type LateRescheduleResult = { ok: true } | { ok: false; status: number; error: string };
 
 /**
@@ -112,26 +183,30 @@ export async function syncLateSchedule(
     return { ok: false, status: 400, error: 'This post is already scheduled. Pick a time in the future.' };
   }
 
-  const response = await fetch(`https://getlate.dev/api/v1/posts/${post.late_post_id}`, {
-    method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${process.env.LATE_API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ scheduledFor: localDateTime, timezone }),
-  });
+  // A post sent to each platform separately has a Zernio post per send: move them all
+  const latePostIds = await zernioPostIdsForPost(supabase, postId, post.late_post_id);
+  for (const latePostId of latePostIds) {
+    const response = await fetch(`https://getlate.dev/api/v1/posts/${latePostId}`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${process.env.LATE_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ scheduledFor: localDateTime, timezone }),
+    });
 
-  if (!response.ok) {
-    const details = await response.text().catch(() => '');
-    // Zernio refuses to move posts it no longer has, or that already published/failed.
-    // Those won't publish at the old time, so the calendar can move freely.
-    const state = await zernioPostState(post.late_post_id);
-    if (state === 'missing' || state === 'done') {
-      logger.warn('Post no longer scheduled in LATE; moving it in the calendar only', { postId, state });
-      return { ok: true };
+    if (!response.ok) {
+      const details = await response.text().catch(() => '');
+      // Zernio refuses to move posts it no longer has, or that already published/failed.
+      // Those won't publish at the old time, so the calendar can move freely.
+      const state = await zernioPostState(latePostId);
+      if (state === 'missing' || state === 'done') {
+        logger.warn('Post no longer scheduled in LATE; moving it in the calendar only', { postId, latePostId, state });
+        continue;
+      }
+      logger.error('Failed to reschedule post in LATE', { postId, latePostId, status: response.status, details });
+      return { ok: false, status: 502, error: 'Could not move the scheduled post in the social scheduler. Please try again.' };
     }
-    logger.error('Failed to reschedule post in LATE', { postId, status: response.status, details });
-    return { ok: false, status: 502, error: 'Could not move the scheduled post in the social scheduler. Please try again.' };
   }
 
   return { ok: true };

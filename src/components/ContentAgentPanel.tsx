@@ -32,6 +32,7 @@ import Link from 'next/link';
 import type { AutopilotPlan, AutopilotCandidate } from '@/types/autopilot';
 import { formatDateRange } from '@/lib/dateUtils';
 import { estimateWorstCaseCredits } from '@/lib/autopilot-agent/constants';
+import { creditBalance, type CreditBalance } from '@/lib/aiCredits';
 
 // ── Status config ─────────────────────────────────────────────────────────────
 
@@ -137,7 +138,7 @@ export default function ContentAgentPanel({
   // Subscription gate
   const [subscriptionTier, setSubscriptionTier] = useState<string | null>(null);
   const [tierLoading, setTierLoading] = useState(true);
-  const [creditInfo, setCreditInfo] = useState<{ max: number; used: number } | null>(null);
+  const [creditInfo, setCreditInfo] = useState<CreditBalance | null>(null);
 
   // Plan / candidate data
   const [loadingPlans, setLoadingPlans] = useState(true);
@@ -191,18 +192,24 @@ export default function ContentAgentPanel({
 
   useEffect(() => {
     if (!user) return;
-    supabase
-      .from('subscriptions')
-      .select('subscription_tier, max_ai_credits_per_month, ai_credits_used_this_month')
-      .eq('user_id', user.id)
-      .single()
-      .then(({ data }) => {
+    Promise.all([
+      supabase
+        .from('subscriptions')
+        .select('subscription_tier, max_ai_credits_per_month, ai_credits_used_this_month')
+        .eq('user_id', user.id)
+        .single(),
+      supabase.from('user_profiles').select('ai_credits_purchased').eq('id', user.id).maybeSingle(),
+    ])
+      .then(([{ data }, { data: profile }]) => {
         setSubscriptionTier(data?.subscription_tier ?? 'freemium');
         if (data?.max_ai_credits_per_month != null) {
-          setCreditInfo({
-            max: data.max_ai_credits_per_month as number,
-            used: (data.ai_credits_used_this_month as number) ?? 0,
-          });
+          setCreditInfo(
+            creditBalance({
+              maxMonthly: data.max_ai_credits_per_month as number,
+              usedThisMonth: data.ai_credits_used_this_month as number,
+              purchased: profile?.ai_credits_purchased as number | undefined,
+            })
+          );
         }
       })
       .catch(() => setSubscriptionTier('freemium'))
@@ -499,7 +506,7 @@ export default function ContentAgentPanel({
     );
   }
 
-  const creditsLow = creditInfo != null && creditInfo.max - creditInfo.used < RUN_CREDIT_ESTIMATE;
+  const creditsLow = creditInfo != null && !creditInfo.unlimited && creditInfo.total < RUN_CREDIT_ESTIMATE;
 
   const composer = (inModal: boolean) => (
     <RunBriefComposer
@@ -518,7 +525,11 @@ export default function ContentAgentPanel({
             <>
               {' '}Uses up to ~{RUN_CREDIT_ESTIMATE} credits ·{' '}
               <span className={creditsLow ? 'text-red-600' : 'text-gray-500'}>
-                {Math.max(0, creditInfo.max - creditInfo.used)} / {creditInfo.max} left this month
+                {creditInfo.unlimited
+                  ? 'unlimited credits'
+                  : `${creditInfo.monthlyRemaining} / ${creditInfo.monthlyAllowance} left this month${
+                      creditInfo.purchased > 0 ? ` + ${creditInfo.purchased} bought` : ''
+                    }`}
               </span>
             </>
           )}
