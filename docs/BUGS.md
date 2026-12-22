@@ -10,7 +10,7 @@ This file lists known problems and past bugs. For each one it records what peopl
 - **Fixing a bug?** Add or update an entry in the same change (same commit) as the fix. Fill in all five fields and give the real cause. If nobody knows the cause, write "Cause: not recorded".
 - **Fixed something listed under Open?** Move the entry to "Fixed bugs", keep its number, and set the Status to `Fixed YYYY-MM-DD (commit abc1234)`.
 - **Changing code in a fragile area** (see the table at the end)? Read the matching entries and their "Don't re-break" lines before you start.
-- Numbers never change. A new entry takes the next free number: **B-058**.
+- Numbers never change. A new entry takes the next free number: **B-060**.
 - "Zernio" and "LATE" mean the same posting service (see CLAUDE.md). The code still says LATE.
 
 Template:
@@ -131,6 +131,13 @@ Every Open item below was checked against the code on 2026-12-21. "Limitation" m
 ---
 
 ## 2. Fixed bugs (newest first)
+
+### B-059: Dashboard crashed with "Application error: a client-side exception has occurred" for one-brand accounts
+- **Status:** Fixed 2026-12-22 (commit 81d58f0)
+- **Symptom:** Right after logging in, the Home dashboard showed the loading skeleton and then a blank page saying "Application error: a client-side exception has occurred". It happened in every browser, for every account with exactly one business profile (customers reported it as an "encryption" error). Accounts with two or more brands were fine. Sentry issue JAVASCRIPT-NEXTJS-40 ("An unknown Component is an async Client Component", minified React error #482), first seen 2026-11-18.
+- **Cause:** For one-brand accounts, `/dashboard` renders the brand page component (`src/app/dashboard/client/[clientId]/page.tsx`) inside `SingleBrandHome`, passing a `params` promise built with `useMemo`. The brand page reads it with `use()`, which suspends on a promise it hasn't seen. With no Suspense boundary in between, `SingleBrandHome` suspended while mounting, React threw away its `useMemo`, each retry made a new promise, and React gave up with #482. Introduced with the new dashboard overview (6ac98f1, 2026-11-11).
+- **Fix:** `SingleBrandHome` in `src/app/dashboard/page.tsx` wraps the brand page in `<Suspense>` (fallback: the dashboard's loading skeleton, now `DashboardSkeleton`), so it mounts and keeps one promise.
+- **Don't re-break:** Any component that renders a page component itself (passing it a `params` promise) needs a `<Suspense>` boundary between the component that creates the promise and the one that calls `use()`. Check with a production build (`npm run build && npm start`): dev mode doesn't show #482 the same way. Test Home with a one-brand account, a single-client plan (redirects to the brand page) and a two-brand account.
 
 ### B-058: Scheduling a video post failed with "Media upload failed … (500): <!DOCTYPE html>…"
 - **Status:** Fixed 2026-12-22
@@ -453,6 +460,7 @@ These parts of the app have been fixed most often. After changing anything here,
 | Approvals, comments, history | Several tables keyed by `post_type`, single-value fields that get overwritten, actor stamping | `src/app/api/portal/approvals/route.ts`, `src/app/api/approval-sessions/*`, `src/lib/postComments.ts`, `src/lib/postHistory.ts`, `src/lib/approvalWatchers.ts` | Approve, improve and comment from the portal and from an approval link. Check the thread, the history and the email (B-016, B-017) |
 | Social account connection (OAuth) | Cookies, host names, public routes, Zernio's callback parameters | `src/app/api/late/oauth-callback/route.ts`, `facebook-callback/route.ts`, `src/lib/returnPath.ts`, `src/lib/requestAppUrl.ts`, `src/middleware.ts`, `src/app/oauth/complete/page.tsx` | Connect Instagram and Facebook in a fresh browser and on a phone (B-023) |
 | Login, signup, password reset | PKCE vs legacy links, middleware public lists, DB triggers | `src/app/auth/*`, `src/middleware.ts`, `src/contexts/AuthContext.tsx`, `migrations/004-*` | Signed-out password reset from a real email. New signup. Logged-out "Get started" (B-014, B-040, B-041) |
+| Home dashboard (`/dashboard`) | Rendering a page component inline without a Suspense boundary, data that only some accounts have | `src/app/dashboard/page.tsx`, `src/app/dashboard/layout.tsx`, `src/app/dashboard/client/[clientId]/page.tsx` | Production build: Home with one brand, a single-client plan and two brands, all load without "Application error" (B-059) |
 | Uploads and media | Vercel's 4.5MB body limit, HEVC video, carousels, `blob:` URLs | `src/lib/blobUpload.ts`, `src/app/api/upload-presigned-url/route.ts`, `src/app/api/portal/upload/route.ts`, `src/components/VideoThumbnail.tsx`, `src/lib/playableVideo.ts` | Upload a 20MB photo, an iPhone video and a 5-photo carousel. View them in the portal on a Windows browser (B-018, B-033, B-037, B-039) |
 | AI credits and billing | UI and server computing credits differently, Stripe API changes, missed webhooks | `src/lib/subscriptionMiddleware.ts`, `src/lib/subscriptionHelpers.ts`, `src/app/api/stripe/webhook/route.ts`, `src/lib/autopilot-agent/constants.ts` | Credits shown = credits the server allows. A run costs what the panel said. Renewal resets usage (B-025, B-036, B-035) |
 | OpenAI calls | Each model family accepts different parameters, plus rate limits | `src/lib/openaiParams.ts`, `src/app/api/ai/route.ts`, `src/lib/autopilot-agent/loop.ts` | Caption chat and one Content Agent run on the configured `OPENAI_MODEL` (B-022, B-029) |
