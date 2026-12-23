@@ -40,6 +40,7 @@ import {
 } from "@/components/comments";
 import logger from "@/lib/logger";
 import { playableVideoSrc } from '@/lib/videoUtils';
+import { viewMediaUrl } from '@/lib/mediaUrl';
 
 function weekStartForDateKey(dateKey: string): Date {
   const date = new Date(dateKey + "T12:00:00");
@@ -872,7 +873,7 @@ export function PortalItemModal({ item, portalToken, party, onClose, onActioned,
         const upload = items[i];
         if (!upload.file_url) continue;
         try {
-          const res = await fetch(upload.file_url);
+          const res = await fetch(viewMediaUrl(upload.file_url));
           const blob = await res.blob();
           const url = URL.createObjectURL(blob);
           const a = document.createElement("a");
@@ -886,7 +887,7 @@ export function PortalItemModal({ item, portalToken, party, onClose, onActioned,
             await new Promise(resolve => setTimeout(resolve, 400));
           }
         } catch {
-          window.open(upload.file_url, "_blank");
+          window.open(viewMediaUrl(upload.file_url), "_blank");
         }
       }
     } finally {

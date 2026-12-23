@@ -24,6 +24,7 @@ import {
 import { VideoThumbnail } from '@/components/VideoThumbnail';
 import { isVideoUrl } from '@/lib/videoUtils';
 import { normalizeTargetPlatforms } from '@/lib/targetPlatforms';
+import { viewMediaUrl } from '@/lib/mediaUrl';
 
 // ── Feed items ─────────────────────────────────────────────────────────────────
 
@@ -485,7 +486,7 @@ function Avatar({ url, name, size }: { url?: string | null; name: string; size: 
     >
       <div className="w-full h-full rounded-full bg-white p-[2px]">
         {url ? (
-          <img src={url} alt="" className="w-full h-full rounded-full object-cover" />
+          <img src={viewMediaUrl(url)} alt="" className="w-full h-full rounded-full object-cover" />
         ) : (
           <div className="w-full h-full rounded-full bg-gray-200 flex items-center justify-center text-gray-500 font-semibold" style={{ fontSize: size * 0.35 }}>
             {name.charAt(0).toUpperCase()}
@@ -507,7 +508,7 @@ function MediaFill({ media, objectFit = 'cover' }: { media?: { url: string; isVi
   if (media.isVideo) {
     return <VideoThumbnail src={media.url} className="w-full h-full" objectFit={objectFit} showPlayOverlay={false} />;
   }
-  return <img src={media.url} alt="" loading="lazy" className={`w-full h-full ${objectFit === 'cover' ? 'object-cover' : 'object-contain'}`} />;
+  return <img src={viewMediaUrl(media.url)} alt="" loading="lazy" className={`w-full h-full ${objectFit === 'cover' ? 'object-cover' : 'object-contain'}`} />;
 }
 
 function FeedTile({ item, onClick }: { item: FeedPreviewItem; onClick: () => void }) {

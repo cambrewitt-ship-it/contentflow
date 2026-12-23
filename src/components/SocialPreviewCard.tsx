@@ -13,6 +13,7 @@ import {
 } from '@/components/social-icons'
 import { isVideoUrl, playableVideoSrc } from '@/lib/videoUtils'
 import { extractFirstUrl, linkHostname } from '@/lib/linkUtils'
+import { viewMediaUrl } from '@/lib/mediaUrl'
 
 interface SocialPreviewCardProps {
   platform: 'facebook' | 'instagram' | 'twitter' | 'linkedin' | 'tiktok' | 'youtube' | 'threads'
@@ -107,7 +108,7 @@ export function SocialPreviewCard({
       return (
         <div className={`${sizeClass} rounded-full overflow-hidden flex-shrink-0 ${ring}`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={accountAvatarUrl} alt={accountName || 'Avatar'} className="w-full h-full object-cover" />
+          <img src={viewMediaUrl(accountAvatarUrl)} alt={accountName || 'Avatar'} className="w-full h-full object-cover" />
         </div>
       )
     }
@@ -190,7 +191,7 @@ export function SocialPreviewCard({
             <video src={playableVideoSrc(activeImageUrl)} controls playsInline className="w-full object-contain" style={{ maxHeight: '360px' }} />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={activeImageUrl} alt="Post" className="w-full object-contain" style={{ maxHeight: '360px' }} />
+            <img src={viewMediaUrl(activeImageUrl)} alt="Post" className="w-full object-contain" style={{ maxHeight: '360px' }} />
           )}
           {allMedia && allMedia.length > 1 && (
             <>
@@ -299,7 +300,7 @@ export function SocialPreviewCard({
             <video src={playableVideoSrc(activeImageUrl)} controls playsInline className="w-full h-auto block" />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={activeImageUrl} alt="Post" className="w-full h-auto block" />
+            <img src={viewMediaUrl(activeImageUrl)} alt="Post" className="w-full h-auto block" />
           )}
           {allMedia && allMedia.length > 1 && (
             <>
@@ -369,7 +370,7 @@ export function SocialPreviewCard({
                 <video src={playableVideoSrc(activeImageUrl)} controls playsInline className="w-full max-h-52 object-cover" />
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={activeImageUrl} alt="Post" className="w-full max-h-52 object-cover" />
+                <img src={viewMediaUrl(activeImageUrl)} alt="Post" className="w-full max-h-52 object-cover" />
               )}
               {allMedia && allMedia.length > 1 && (
                 <>
@@ -423,7 +424,7 @@ export function SocialPreviewCard({
       return (
         <div className="w-12 h-12 rounded-[4px] overflow-hidden flex-shrink-0 bg-white">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={accountAvatarUrl} alt={accountName || 'Logo'} className="w-full h-full object-cover" />
+          <img src={viewMediaUrl(accountAvatarUrl)} alt={accountName || 'Logo'} className="w-full h-full object-cover" />
         </div>
       )
     }
@@ -504,7 +505,7 @@ export function SocialPreviewCard({
             <video src={playableVideoSrc(activeImageUrl)} controls playsInline className="w-full h-auto block" />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={activeImageUrl} alt="Post" className="w-full h-auto block" />
+            <img src={viewMediaUrl(activeImageUrl)} alt="Post" className="w-full h-auto block" />
           )}
           <CarouselControls />
         </div>
@@ -571,7 +572,7 @@ export function SocialPreviewCard({
           <video src={playableVideoSrc(activeImageUrl)} controls playsInline className="absolute inset-0 w-full h-full object-cover" />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={activeImageUrl} alt="Post" className="absolute inset-0 w-full h-full object-cover" />
+          <img src={viewMediaUrl(activeImageUrl)} alt="Post" className="absolute inset-0 w-full h-full object-cover" />
         )
       ) : (
         <div className="absolute inset-0 bg-[#111111] flex items-center justify-center">

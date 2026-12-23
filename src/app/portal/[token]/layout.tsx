@@ -11,6 +11,7 @@ import {
 import Link from "next/link";
 import { PortalSignIn } from "@/components/PortalSignIn";
 import { PortalProfileMenu } from "@/components/PortalProfileMenu";
+import { viewMediaUrl } from '@/lib/mediaUrl';
 
 
 function PortalLayoutContent({ token, children }: { token: string; children: React.ReactNode }) {
@@ -116,7 +117,7 @@ function PortalLayoutContent({ token, children }: { token: string; children: Rea
               </span>
               {client.logo_url ? (
                 <img
-                  src={client.logo_url}
+                  src={viewMediaUrl(client.logo_url)}
                   alt={`${client.name} logo`}
                   className="h-8 w-8 md:h-10 md:w-10 rounded-lg object-contain bg-white border border-border flex-shrink-0"
                 />

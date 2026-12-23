@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Loader2, CheckCircle, XCircle, AlertTriangle, Clock, Image as ImageIcon, MessageSquare } from "lucide-react";
 import { PostDetailModal } from "@/components/PostDetailModal";
 import logger from "@/lib/logger";
+import { viewMediaUrl } from '@/lib/mediaUrl';
 
 interface ApprovalStep {
   id: string;
@@ -167,7 +168,7 @@ export default function PortalKanbanPage() {
                     {post.image_url ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={post.image_url}
+                        src={viewMediaUrl(post.image_url)}
                         alt="Post media"
                         className="w-full h-28 object-cover rounded-md mb-2"
                       />

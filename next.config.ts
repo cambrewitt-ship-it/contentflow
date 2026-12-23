@@ -181,6 +181,19 @@ const nextConfig: NextConfig = {
     return config
   },
   
+  // Serve the Supabase `media` bucket from our own domain (/media/...), so client
+  // networks that block supabase.co still see images and reels (src/lib/mediaUrl.ts).
+  async rewrites() {
+    const base = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    if (!base) return [];
+    return [
+      {
+        source: '/media/:path*',
+        destination: `${base.replace(/\/$/, '')}/storage/v1/object/public/media/:path*`,
+      },
+    ];
+  },
+
   async headers() {
     return [
       {

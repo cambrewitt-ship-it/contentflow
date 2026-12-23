@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { WeekDayChooser } from '@/components/WeekDayChooser';
+import { viewMediaUrl } from '@/lib/mediaUrl';
 
 interface QuickScheduleDayTimePickerProps {
   open: boolean;
@@ -63,7 +64,7 @@ export function QuickScheduleDayTimePicker({
           {imageUrl && (
             <div className="w-full max-h-80 rounded-lg overflow-hidden bg-gray-100 flex items-center justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={imageUrl} alt="" className="max-w-full max-h-80 w-auto h-auto object-contain" />
+              <img src={viewMediaUrl(imageUrl)} alt="" className="max-w-full max-h-80 w-auto h-auto object-contain" />
             </div>
           )}
 

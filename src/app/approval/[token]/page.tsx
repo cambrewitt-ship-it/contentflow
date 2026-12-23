@@ -9,6 +9,7 @@ import { Loader2, AlertCircle, CheckCircle, XCircle, AlertTriangle, Minus, Eye, 
 import { playableVideoSrc } from '@/lib/videoUtils';
 import logger from '@/lib/logger';
 import { PostSocialPreview } from '@/components/PostSocialPreview';
+import { viewMediaUrl } from '@/lib/mediaUrl';
 
 interface WeekData {
   weekStart: Date;
@@ -114,7 +115,7 @@ const LazyApprovalImage = ({
       {isInView ? (
         <>
           <img
-            src={src}
+            src={viewMediaUrl(src)}
             alt={alt}
             onLoad={() => setIsLoaded(true)}
             className={`w-full h-auto max-h-96 object-contain rounded-lg transition-opacity duration-300 ${isLoaded ? 'opacity-100' : 'opacity-0'}`}

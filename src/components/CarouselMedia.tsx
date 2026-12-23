@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { VideoThumbnail } from '@/components/VideoThumbnail';
+import { viewMediaUrl } from '@/lib/mediaUrl';
 
 export interface CarouselMediaItem {
   url: string;
@@ -72,7 +73,7 @@ export function CarouselMedia({
           ) : (
             <img
               key={`${item.url}-${i}`}
-              src={item.url}
+              src={viewMediaUrl(item.url)}
               alt={i === safeIndex ? alt : ''}
               aria-hidden={i !== safeIndex}
               fetchPriority={i === safeIndex ? 'high' : 'low'}

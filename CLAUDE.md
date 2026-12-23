@@ -48,6 +48,15 @@ the whole codebase (and Vercel env vars).
   `POST /api/late/disconnect-account` → Zernio `DELETE /v1/accounts/{id}` (only accounts on the client's own
   profile; Zernio keeps it 1h, reconnecting in that window restores it with its scheduled posts).
 
+## Media is served from our own domain
+
+- Some client networks (corporate web filters) block `supabase.co`, so images and reels in the portal and approval
+  links didn't load for them. `next.config.ts` rewrites `/media/*` to the public Supabase `media` bucket, and
+  `viewMediaUrl()` (`src/lib/mediaUrl.ts`) turns a stored bucket URL into that same-origin path.
+- Use `viewMediaUrl()` for what the browser shows or fetches (img/video `src`, downloads); videos go through
+  `playableVideoSrc()`, whose `/api/media/playable` redirect also lands on `/media/`. Keep the stored supabase.co URL
+  for saving, API calls and publishing (Zernio fetches it). `/media/` is excluded from the middleware matcher.
+
 ## Design Studio (image editor) and Brand Kits
 
 - The in-app image editor is called **Design Studio** in the UI (never "Canva" —

@@ -12,6 +12,7 @@ import {
 import { PlatformBadges } from '@/components/PlatformBadges';
 import { normalizeTargetPlatforms } from '@/lib/targetPlatforms';
 import { isVideoUrl, playableVideoSrc } from '@/lib/videoUtils';
+import { viewMediaUrl } from '@/lib/mediaUrl';
 
 // '#t=0.1' makes browsers (notably iOS Safari) paint the first frame as the
 // thumbnail instead of a blank box before the video is played.
@@ -123,7 +124,7 @@ export function PostSocialPreview({ imageUrl, fileUrl, fileType, caption, busine
       return (
         <div className={`${sizeClass} rounded-full flex-shrink-0 overflow-hidden bg-gray-100`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={logoUrl} alt={businessName || 'Brand logo'} className="w-full h-full object-cover" />
+          <img src={viewMediaUrl(logoUrl)} alt={businessName || 'Brand logo'} className="w-full h-full object-cover" />
         </div>
       );
     }
@@ -168,7 +169,7 @@ export function PostSocialPreview({ imageUrl, fileUrl, fileType, caption, busine
         <div className="relative flex items-center justify-center bg-gray-50" style={{ maxHeight: '360px' }}>
           {activeIsVideo
             ? <video key={activeMediaUrl} src={videoSrc(activeMediaUrl)} controls preload="metadata" playsInline className="w-full object-contain bg-black" style={{ maxHeight: '360px' }} />
-            : /* eslint-disable-next-line @next/next/no-img-element */ <img src={activeMediaUrl} alt="Post" onError={markNotImage(activeMediaUrl)} className="w-full object-contain" style={{ maxHeight: '360px' }} />}
+            : /* eslint-disable-next-line @next/next/no-img-element */ <img src={viewMediaUrl(activeMediaUrl)} alt="Post" onError={markNotImage(activeMediaUrl)} className="w-full object-contain" style={{ maxHeight: '360px' }} />}
           {allMedia && allMedia.length > 1 && (
             <>
               <button onClick={() => setCarouselIndex(i => (i - 1 + allMedia.length) % allMedia.length)}
@@ -242,7 +243,7 @@ export function PostSocialPreview({ imageUrl, fileUrl, fileType, caption, busine
         <div className="relative aspect-square bg-gray-50 flex items-center justify-center overflow-hidden">
           {activeIsVideo
             ? <video key={activeMediaUrl} src={videoSrc(activeMediaUrl)} controls preload="metadata" playsInline className="w-full h-full object-contain bg-black" />
-            : /* eslint-disable-next-line @next/next/no-img-element */ <img src={activeMediaUrl} alt="Post" onError={markNotImage(activeMediaUrl)} className="w-full h-full object-cover" />}
+            : /* eslint-disable-next-line @next/next/no-img-element */ <img src={viewMediaUrl(activeMediaUrl)} alt="Post" onError={markNotImage(activeMediaUrl)} className="w-full h-full object-cover" />}
           {allMedia && allMedia.length > 1 && (
             <>
               <button onClick={() => setCarouselIndex(i => (i - 1 + allMedia.length) % allMedia.length)}
@@ -297,7 +298,7 @@ export function PostSocialPreview({ imageUrl, fileUrl, fileType, caption, busine
             <div className="mt-2 rounded-2xl overflow-hidden border border-gray-200 relative">
               {activeIsVideo
                 ? <video key={activeMediaUrl} src={videoSrc(activeMediaUrl)} controls preload="metadata" playsInline className="w-full max-h-52 object-contain bg-black" />
-                : /* eslint-disable-next-line @next/next/no-img-element */ <img src={activeMediaUrl} alt="Post" onError={markNotImage(activeMediaUrl)} className="w-full max-h-52 object-cover" />}
+                : /* eslint-disable-next-line @next/next/no-img-element */ <img src={viewMediaUrl(activeMediaUrl)} alt="Post" onError={markNotImage(activeMediaUrl)} className="w-full max-h-52 object-cover" />}
               {allMedia && allMedia.length > 1 && (
                 <>
                   <button onClick={() => setCarouselIndex(i => (i - 1 + allMedia.length) % allMedia.length)}
@@ -377,7 +378,7 @@ export function PostSocialPreview({ imageUrl, fileUrl, fileType, caption, busine
       {activeMediaUrl ? (
         activeIsVideo
           ? <video key={activeMediaUrl} src={videoSrc(activeMediaUrl)} controls preload="metadata" className="absolute inset-0 w-full h-full object-cover" playsInline />
-          : /* eslint-disable-next-line @next/next/no-img-element */ <img src={activeMediaUrl} alt="Post" onError={markNotImage(activeMediaUrl)} className="absolute inset-0 w-full h-full object-cover" />
+          : /* eslint-disable-next-line @next/next/no-img-element */ <img src={viewMediaUrl(activeMediaUrl)} alt="Post" onError={markNotImage(activeMediaUrl)} className="absolute inset-0 w-full h-full object-cover" />
       ) : (
         <div className="absolute inset-0 bg-[#111111] flex items-center justify-center">
           <div className="w-[84px] h-[68px] rounded-2xl border-2 border-white/10 flex items-center justify-center">
@@ -445,7 +446,7 @@ export function PostSocialPreview({ imageUrl, fileUrl, fileType, caption, busine
       return (
         <div className="w-12 h-12 rounded-[4px] overflow-hidden flex-shrink-0 bg-white">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={logoUrl} alt={businessName || 'Logo'} className="w-full h-full object-cover" />
+          <img src={viewMediaUrl(logoUrl)} alt={businessName || 'Logo'} className="w-full h-full object-cover" />
         </div>
       )
     }
@@ -523,7 +524,7 @@ export function PostSocialPreview({ imageUrl, fileUrl, fileType, caption, busine
         <div className="bg-gray-50 flex items-center justify-center" style={{ maxHeight: '300px' }}>
           {activeIsVideo
             ? <video key={activeMediaUrl} src={videoSrc(activeMediaUrl)} controls preload="metadata" playsInline className="w-full object-contain" style={{ maxHeight: '300px' }} />
-            : /* eslint-disable-next-line @next/next/no-img-element */ <img src={activeMediaUrl} alt="Post" onError={markNotImage(activeMediaUrl)} className="w-full object-cover" style={{ maxHeight: '300px' }} />}
+            : /* eslint-disable-next-line @next/next/no-img-element */ <img src={viewMediaUrl(activeMediaUrl)} alt="Post" onError={markNotImage(activeMediaUrl)} className="w-full object-cover" style={{ maxHeight: '300px' }} />}
         </div>
       ) : (
         <div className="h-44 bg-gray-100 flex items-center justify-center border-y border-dashed border-gray-200">
@@ -566,7 +567,7 @@ export function PostSocialPreview({ imageUrl, fileUrl, fileType, caption, busine
       {mediaUrl ? (
         isVideo
           ? <video src={videoSrc(mediaUrl)} controls preload="metadata" playsInline className="absolute inset-0 w-full h-full object-contain" />
-          : <img src={mediaUrl} alt="Story" onError={markNotImage(mediaUrl)} className="absolute inset-0 w-full h-full object-cover" />
+          : <img src={viewMediaUrl(mediaUrl)} alt="Story" onError={markNotImage(mediaUrl)} className="absolute inset-0 w-full h-full object-cover" />
       ) : (
         <div className="absolute inset-0 bg-gradient-to-br from-blue-900 to-blue-600 flex items-center justify-center">
           <div className="text-center text-white/40"><ImageIcon className="w-10 h-10 mx-auto mb-2 opacity-40" /><p className="text-xs">Image preview</p></div>
@@ -610,7 +611,7 @@ export function PostSocialPreview({ imageUrl, fileUrl, fileType, caption, busine
       {mediaUrl ? (
         isVideo
           ? <video src={videoSrc(mediaUrl)} controls preload="metadata" playsInline className="absolute inset-0 w-full h-full object-contain" />
-          : <img src={mediaUrl} alt="Story" onError={markNotImage(mediaUrl)} className="absolute inset-0 w-full h-full object-cover" />
+          : <img src={viewMediaUrl(mediaUrl)} alt="Story" onError={markNotImage(mediaUrl)} className="absolute inset-0 w-full h-full object-cover" />
       ) : (
         <div className="absolute inset-0 bg-gradient-to-br from-blue-950 via-blue-700 to-orange-400 flex items-center justify-center">
           <div className="text-center text-white/40"><ImageIcon className="w-10 h-10 mx-auto mb-2 opacity-40" /><p className="text-xs">Image preview</p></div>

@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { viewMediaUrl } from '@/lib/mediaUrl'
 
 interface SafeImageProps {
   src?: string;
@@ -32,7 +33,7 @@ export function SafeImage({
 
   return (
     <img
-      src={src}
+      src={viewMediaUrl(src)}
       alt={alt}
       className={className}
       onError={() => setImageError(true)}

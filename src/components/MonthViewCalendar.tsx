@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Calendar, Upload, Plus, FileText, CalendarDa
 import { useState, useMemo } from 'react'
 import { SafeImage } from './SafeImage'
 import { type CalendarEvent, EVENT_COLOR_CLASSES } from './CalendarEventModal'
+import { viewMediaUrl } from '@/lib/mediaUrl'
 
 interface Post {
   id: string;
@@ -525,7 +526,7 @@ export function MonthViewCalendar({
                             className="relative w-full rounded border border-gray-200 overflow-hidden"
                           >
                             <SafeImage
-                              src={post.image_url}
+                              src={viewMediaUrl(post.image_url)}
                               alt={post.caption ? post.caption.substring(0, 20) : 'Post'}
                               className="w-full h-auto object-contain"
                               placeholderBgColor="bg-gray-200"
@@ -544,7 +545,7 @@ export function MonthViewCalendar({
                           {upload.file_type.startsWith('image/') ? (
                             <div className="relative w-full">
                               <SafeImage
-                                src={upload.file_url}
+                                src={viewMediaUrl(upload.file_url)}
                                 alt={upload.file_name}
                                 className="w-full h-auto object-contain"
                                 placeholderBgColor="bg-blue-100"

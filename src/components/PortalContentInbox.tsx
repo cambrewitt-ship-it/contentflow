@@ -13,6 +13,7 @@ import {
   Plus,
 } from "lucide-react";
 import { VideoThumbnail } from "@/components/VideoThumbnail";
+import { viewMediaUrl } from '@/lib/mediaUrl';
 
 interface QueueItem {
   id: string;
@@ -203,7 +204,7 @@ export function PortalContentInbox({ token, onCalendarSuccess, onQueueItemClick,
                       <div className="absolute inset-0 translate-x-2 translate-y-2 rounded-xl overflow-hidden opacity-60">
                         {group[1].file_type?.startsWith("image/") ? (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={group[1].file_url} alt="" className="w-full h-full object-cover" />
+                          <img src={viewMediaUrl(group[1].file_url)} alt="" className="w-full h-full object-cover" />
                         ) : (
                           <div className="w-full h-full bg-gray-300" />
                         )}
@@ -212,7 +213,7 @@ export function PortalContentInbox({ token, onCalendarSuccess, onQueueItemClick,
                     <div className={`absolute inset-0 ${isCarousel ? "-translate-x-1 -translate-y-1" : ""} rounded-xl overflow-hidden`}>
                       {isImage ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={item.file_url} alt={item.file_name} className="w-full h-full object-cover" />
+                        <img src={viewMediaUrl(item.file_url)} alt={item.file_name} className="w-full h-full object-cover" />
                       ) : isVideo ? (
                         <VideoThumbnail src={item.file_url} className="w-full h-full" objectFit="cover" />
                       ) : (

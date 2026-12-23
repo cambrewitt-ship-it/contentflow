@@ -79,6 +79,7 @@ import {
 } from '@/lib/boardBackgrounds';
 import { extractLogoPalette } from '@/lib/logoPalette';
 import { EVENT_COLOR_CLASSES } from '@/components/CalendarEventModal';
+import { viewMediaUrl } from '@/lib/mediaUrl';
 
 export { BOARD_BACKGROUNDS };
 
@@ -193,7 +194,7 @@ function CardCover({ url, isVideo, compact }: { url: string; isVideo: boolean; c
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={url}
+            src={viewMediaUrl(url)}
             alt=""
             loading="lazy"
             draggable={false}
@@ -218,7 +219,7 @@ function CardCover({ url, isVideo, compact }: { url: string; isVideo: boolean; c
       ) : (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={url}
+          src={viewMediaUrl(url)}
           alt=""
           loading="lazy"
           draggable={false}
@@ -253,7 +254,7 @@ function CarouselCover({ media }: { media: Array<{ url: string; isVideo: boolean
         // eslint-disable-next-line @next/next/no-img-element
         <img
           key={current.url}
-          src={current.url}
+          src={viewMediaUrl(current.url)}
           alt=""
           loading="lazy"
           draggable={false}
@@ -983,7 +984,7 @@ function MonthPostCard({
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={coverUrl}
+              src={viewMediaUrl(coverUrl)}
               alt=""
               loading="lazy"
               draggable={false}
@@ -999,7 +1000,7 @@ function MonthPostCard({
       <div className={`px-1.5 py-1 flex items-center gap-1.5 ${showCover ? '' : 'pr-6'}`}>
         {!showCover && coverUrl && !coverIsVideo && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={coverUrl} alt="" loading="lazy" draggable={false} className="w-6 h-6 rounded object-cover flex-shrink-0" />
+          <img src={viewMediaUrl(coverUrl)} alt="" loading="lazy" draggable={false} className="w-6 h-6 rounded object-cover flex-shrink-0" />
         )}
         <span className="min-w-0 flex-1 truncate text-xs text-[#172b4d]">
           {text || <span className="italic text-[#626f86]">{isUpload ? 'Client upload' : 'No caption'}</span>}

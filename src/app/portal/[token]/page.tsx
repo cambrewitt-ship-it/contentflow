@@ -23,6 +23,7 @@ import { QuickScheduleDayTimePicker } from '@/components/QuickScheduleDayTimePic
 import EventsPanel from '@/components/EventsPanel';
 import { useContentEvents } from '@/components/EventsCalendarLayer';
 import { InstagramFeedPreview, buildFeedPreviewItems } from '@/components/InstagramFeedPreview';
+import { viewMediaUrl } from '@/lib/mediaUrl';
 
 // Lazy loading image component
 const LazyImage = ({ src, alt, className }: { src: string; alt: string; className?: string }) => {
@@ -54,7 +55,7 @@ const LazyImage = ({ src, alt, className }: { src: string; alt: string; classNam
         <>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={src}
+            src={viewMediaUrl(src)}
             alt={alt}
             onLoad={() => setIsLoaded(true)}
             className={`transition-opacity duration-200 ${isLoaded ? 'opacity-100' : 'opacity-0'}`}
@@ -1737,7 +1738,7 @@ export default function PortalCalendarPage() {
                         <div className="h-28 bg-gray-200 flex items-center justify-center overflow-hidden relative">
                           {isImage ? (
                             // eslint-disable-next-line @next/next/no-img-element
-                            <img src={item.file_url} alt={item.file_name} draggable={false} className="w-full h-full object-cover" />
+                            <img src={viewMediaUrl(item.file_url)} alt={item.file_name} draggable={false} className="w-full h-full object-cover" />
                           ) : isVideo ? (
                             <VideoThumbnail src={item.file_url} className="w-full h-full" objectFit="cover" />
                           ) : (
@@ -1867,7 +1868,7 @@ export default function PortalCalendarPage() {
       >
         {brandLogoUrl ? (
           /* eslint-disable-next-line @next/next/no-img-element */
-          <img src={brandLogoUrl} alt="" className="w-4 h-4 rounded-full object-cover flex-shrink-0" />
+          <img src={viewMediaUrl(brandLogoUrl)} alt="" className="w-4 h-4 rounded-full object-cover flex-shrink-0" />
         ) : (
           <Settings2 className="w-3.5 h-3.5" />
         )}
@@ -2331,7 +2332,7 @@ export default function PortalCalendarPage() {
                           {isImage ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
-                              src={upload.file_url}
+                              src={viewMediaUrl(upload.file_url)}
                               alt={upload.file_name}
                               className="w-full h-full object-cover"
                             />
@@ -2809,7 +2810,7 @@ export default function PortalCalendarPage() {
                   {tempBrandLogoUrl ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
-                      src={tempBrandLogoUrl}
+                      src={viewMediaUrl(tempBrandLogoUrl)}
                       alt="Logo preview"
                       className="w-12 h-12 rounded-full object-cover border border-gray-200 bg-gray-50 flex-shrink-0"
                       onError={e => { (e.target as HTMLImageElement).style.visibility = 'hidden'; }}
