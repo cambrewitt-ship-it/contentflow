@@ -20,6 +20,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { useAuth } from '@/contexts/AuthContext'
 import { accountFullName } from '@/lib/socialAccounts'
+import { MediaPreparingBanner } from '@/components/InstagramVideoNotices'
+import { postToSchedule } from '@/lib/schedulePostClient'
 
 const PREVIEW_PLATFORM_LABELS: Record<string, string> = {
   facebook:  'Facebook',
@@ -113,6 +115,8 @@ export function SocialPreviewColumn({
   const [scheduleTime, setScheduleTime] = useState('12:00 PM')
   const [isScheduling, setIsScheduling] = useState(false)
   const [scheduleError, setScheduleError] = useState<string | null>(null)
+  // Set while a post waits for Zernio to compress its Instagram video
+  const [mediaPreparingMessage, setMediaPreparingMessage] = useState<string | null>(null)
   const [showPlanRestrictionDialog, setShowPlanRestrictionDialog] = useState(false)
   const [planRestrictionMessage, setPlanRestrictionMessage] = useState(
     'Social media posting is not available on the free plan. Please upgrade to post to social media.'
@@ -473,14 +477,10 @@ export function SocialPreviewColumn({
       console.log('Scheduling post via LATE API...')
       const accessToken2 = getAccessToken()
 
-      const response = await fetch('/api/late/schedule-post', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken2}`
-        },
-        body: JSON.stringify(lateRequestBody)
-      })
+      // Waits (and asks again) while Zernio compresses an oversized video for Instagram
+      const response = await postToSchedule(lateRequestBody, accessToken2, {
+        onWaiting: (info) => setMediaPreparingMessage(info.message),
+      }).finally(() => setMediaPreparingMessage(null))
 
       if (!response.ok) {
         if (response.status === 403) {
@@ -1182,6 +1182,7 @@ export function SocialPreviewColumn({
 
   return (
     <div className="space-y-6 h-full flex flex-col flex-1 overflow-hidden">
+      <MediaPreparingBanner message={mediaPreparingMessage} />
       {/* Content Preview */}
       <Card className="h-full flex flex-col overflow-hidden">
         <CardHeader className="pb-0">

@@ -86,6 +86,11 @@ the whole codebase (and Vercel env vars).
   reason) for any account Zernio didn't take, and a readable `error` when Zernio rejects the whole post. A calendar
   post sent to platforms one at a time has a Zernio post per send (`scheduled_posts`): moving or deleting it must go
   through `zernioPostIdsForPost` / `deleteZernioPosts` (`src/lib/lateReschedule.ts`) so none is left behind.
+- Instagram refuses videos over 300MB (Stories 100MB). `schedule-post` compresses Instagram's copy first with Zernio
+  **v2** media preparation (`prepareInstagramCopies`, `src/lib/zernio/mediaPreparation.ts`; never v1 `/v1/media/prepare`,
+  which refuses over 200MB) and sends it as that account's `customMedia`; other platforms keep the original. A long
+  encode answers 202 `media_preparing`: call the route from the browser with `postToSchedule` (`src/lib/schedulePostClient.ts`),
+  never plain `fetch`. Any new code that publishes video to Zernio should do the same (docs/DECISIONS.md D-038).
 - `ConnectedAccountsList` (overview + `/connect-platforms`) lists each account with Remove →
   `POST /api/late/disconnect-account` → Zernio `DELETE /v1/accounts/{id}` (only accounts on the client's own
   profile; Zernio keeps it 1h, reconnecting in that window restores it with its scheduled posts).

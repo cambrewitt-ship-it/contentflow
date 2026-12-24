@@ -51,6 +51,79 @@ export async function zernio<T>(
   return data as T
 }
 
+// ── API v2 ──────────────────────────────────────────────────────────────────
+//
+// The rest of the app is on v1 (getlate.dev). v2 is used only where v1 can't do the job: media
+// preparation (v1's /media/prepare refuses videos over 200MB). Same LATE_API_KEY, same Bearer
+// header; v2 lives on its own host. See docs/DECISIONS.md D-038.
+
+const V2_BASE = 'https://api.zernio.com/v2'
+
+/** A v2 error: `code` is v2's `error.code` (e.g. rate_limited); `retryAfterSeconds` from Retry-After. */
+export class ZernioV2Error extends ZernioError {
+  constructor(
+    message: string,
+    status: number,
+    code: string | undefined,
+    body: unknown,
+    public retryAfterSeconds: number | null,
+    public retryable: boolean
+  ) {
+    super(message, status, code, body)
+  }
+}
+
+/** Retry-After is either seconds or an HTTP date. */
+export function parseRetryAfter(value: string | null | undefined, nowMs: number = Date.now()): number | null {
+  if (!value) return null
+  const seconds = Number(value)
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds)
+  const at = Date.parse(value)
+  if (Number.isNaN(at)) return null
+  return Math.max(0, Math.ceil((at - nowMs) / 1000))
+}
+
+export async function zernioV2<T>(
+  method: 'GET' | 'POST',
+  path: string,
+  opts: { body?: unknown; headers?: Record<string, string>; timeoutMs?: number } = {}
+): Promise<T> {
+  const apiKey = process.env.LATE_API_KEY
+  if (!apiKey) throw new ZernioV2Error('LATE_API_KEY is not configured', 500, 'not_configured', null, null, false)
+  const res = await fetch(`${V2_BASE}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(opts.headers ?? {}),
+    },
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
+    cache: 'no-store',
+  })
+  const text = await res.text()
+  let data: unknown = null
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    data = text
+  }
+  if (!res.ok) {
+    const err = ((data ?? {}) as { error?: { code?: string; message?: string; retryable?: boolean } }).error
+    const message = err?.message || `Zernio ${method} ${path} failed (${res.status})`
+    if (res.status >= 500) logger.error('Zernio v2 API error', { method, path, status: res.status, body: text.slice(0, 400) })
+    throw new ZernioV2Error(
+      message,
+      res.status,
+      err?.code,
+      data,
+      parseRetryAfter(res.headers.get('retry-after')),
+      err?.retryable ?? (res.status === 429 || res.status >= 500)
+    )
+  }
+  return data as T
+}
+
 // ── Accounts ────────────────────────────────────────────────────────────────
 
 export interface ZernioAccount {

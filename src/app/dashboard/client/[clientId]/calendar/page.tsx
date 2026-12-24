@@ -29,6 +29,8 @@ import { isVideoUrl } from '@/lib/videoUtils';
 import { InstagramFeedPreview, buildFeedPreviewItems } from '@/components/InstagramFeedPreview';
 import { LiveChangeToasts, type LiveChangeToast } from '@/components/post-history/LiveChangeToasts';
 import { actorText } from '@/components/post-history/PostHistory';
+import { MediaPreparingBanner } from '@/components/InstagramVideoNotices';
+import { postToSchedule } from '@/lib/schedulePostClient';
 
 // Platforms that reject posts without a photo or video (text-only posts can't go there)
 const MEDIA_REQUIRED_PLATFORMS = ['instagram', 'tiktok', 'youtube'];
@@ -305,6 +307,8 @@ export default function CalendarPage() {
     mode: 'schedule' | 'move';
   } | null>(null);
   const [quickScheduleSubmitting, setQuickScheduleSubmitting] = useState(false);
+  // Set while a post waits for Zernio to compress its Instagram video
+  const [mediaPreparingMessage, setMediaPreparingMessage] = useState<string | null>(null);
   const [showPlanRestrictionDialog, setShowPlanRestrictionDialog] = useState(false);
   const [planRestrictionMessage, setPlanRestrictionMessage] = useState(
     'Social media posting is not available on the free plan. Please upgrade to post to social media.'
@@ -2284,14 +2288,10 @@ export default function CalendarPage() {
         console.log('🚀 STEP 5 - LATE API REQUEST BODY:');
         console.log('  - Request body keys:', Object.keys(lateRequestBody));
         
-        const response = await fetch('/api/late/schedule-post', {
-          method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${accessToken}`
-          },
-          body: JSON.stringify(lateRequestBody)
-        });
+        // Waits (and asks again) while Zernio compresses an oversized video for Instagram
+        const response = await postToSchedule(lateRequestBody, accessToken, {
+          onWaiting: (info) => setMediaPreparingMessage(info.message),
+        }).finally(() => setMediaPreparingMessage(null));
         
         if (!response.ok) {
           if (response.status === 403) {
@@ -3435,6 +3435,8 @@ export default function CalendarPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <MediaPreparingBanner message={mediaPreparingMessage} />
 
       <LiveChangeToasts toasts={liveToasts} onDismiss={dismissLiveToast} onOpenPost={(id) => openPostByIdRef.current(id)} />
 

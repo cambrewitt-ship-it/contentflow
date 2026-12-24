@@ -10,9 +10,12 @@ import {
   scheduleTiming,
   splitAccountsByOutcome,
   zernioErrorMessage,
+  type FailedPlatform,
   type ScheduleAccount,
 } from '@/lib/zernioSchedule';
 import { withFacebookCaptions } from '@/lib/captionLibraryServer';
+import { prepareInstagramCopies, type MediaItem } from '@/lib/zernio/mediaPreparation';
+import { supabasePreparationStore } from '@/lib/zernio/mediaPreparationStore';
 import {
   actorLabel,
   agencyActor,
@@ -22,13 +25,20 @@ import {
   updateCalendarPost,
 } from '@/lib/postHistory';
 
-// Carousel posts re-host each extra photo on LATE before scheduling
+// Carousel posts re-host each extra photo on LATE before scheduling, and an oversized video's
+// Instagram copy is compressed by Zernio first (see PREPARATION_BUDGET_MS)
 export const maxDuration = 300;
+
+// How long this request waits for Zernio to compress a video for Instagram. Longer encodes answer
+// 202 `media_preparing` and the browser asks again (src/lib/schedulePostClient.ts), getting the same
+// Zernio job back each time, so nothing is scheduled twice and nothing is compressed twice.
+const PREPARATION_BUDGET_MS = 200_000;
 
 // Platforms that reject posts without a photo or video
 const MEDIA_REQUIRED_PLATFORMS = new Set(['instagram', 'tiktok', 'youtube', 'pinterest']);
 
 export async function POST(request: NextRequest) {
+  const requestStartedAt = Date.now();
   try {
     // Check subscription permissions for social media posting
     const permissionCheck = await checkSocialMediaPostingPermission(request);
@@ -241,9 +251,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Past-due posts go a minute out so Zernio queues them (see scheduleTiming)
-    const { pastDue: isPastDue, timing } = scheduleTiming(localDateTime, clientTimezone);
-
     // Log what we're sending to LATE
     // Facebook can't tag through the API, so saved @instagramhandles read as the
     // account's Facebook name there (customContent is Zernio's per-platform caption).
@@ -264,22 +271,82 @@ export async function POST(request: NextRequest) {
         )
       : platformsWithFbCaptions;
 
+    const mediaItems: MediaItem[] = lateMediaUrl
+      ? [
+          {
+            // Zernio rejects a type that contradicts the URL's extension
+            type: mediaType === 'video' || isVideoMediaUrl(lateMediaUrl) ? 'video' : 'image',
+            url: lateMediaUrl,
+          },
+          ...extraMediaItems,
+        ]
+      : [];
+
+    // Instagram refuses videos over 300MB (Stories 100MB) at publish time: compress the Instagram
+    // copy first and send it as Instagram's customMedia. Other platforms keep the original file.
+    const instagram = await prepareInstagramCopies(
+      { platforms: platformsWithCaptions, mediaItems, deadlineMs: requestStartedAt + PREPARATION_BUDGET_MS },
+      { store: supabasePreparationStore(clientId) }
+    );
+    if (instagram.pending) {
+      // Still compressing, or Zernio's preparation rate limit: nothing sent yet, ask again later
+      return NextResponse.json(
+        {
+          code: 'media_preparing',
+          reason: instagram.pending.reason,
+          retryAfterSeconds: instagram.pending.retryAfterSeconds,
+          message: instagram.pending.message,
+        },
+        { status: 202, headers: { 'Retry-After': String(instagram.pending.retryAfterSeconds) } }
+      );
+    }
+    const instagramFailedIds = new Set(instagram.failed.map((f) => f.accountId));
+    const instagramFailures: FailedPlatform[] = requestedAccounts
+      .filter((a) => instagramFailedIds.has(a._id))
+      .map((a) => ({
+        platform: a.platform,
+        accountId: a._id,
+        name: a.displayName || a.username || a.platform,
+        error: instagram.failed.find((f) => f.accountId === a._id)?.error ?? 'The video could not be prepared for Instagram.',
+      }));
+    // The accounts this post actually goes to
+    const sentAccounts = requestedAccounts.filter((a) => !instagramFailedIds.has(a._id));
+
+    if (sentAccounts.length === 0) {
+      // Only Instagram was selected and its video can't go: the post failed, with the real reason
+      const reason = instagramFailures.map((f) => `${f.name} (${f.platform}): ${f.error}`).join('; ');
+      // (A post already sent to other platforms by an earlier send stays 'scheduled')
+      if (!scheduledPost.late_post_id) {
+        const { error: failError } = await supabase
+          .from('calendar_scheduled_posts')
+          .update({ late_status: 'failed' })
+          .eq('id', postId);
+        if (failError) logger.error('Failed to mark post failed after media preparation:', failError);
+      }
+      await recordPostEvent({
+        postId,
+        clientId,
+        event: 'send_blocked',
+        actor,
+        caption: finalContent,
+        captionVersion: (scheduledPost.caption_version as number | undefined) ?? null,
+        note: `Not sent: ${reason}`,
+      });
+      return NextResponse.json(
+        { error: `Not posted: ${reason}`, code: 'instagram_media_failed', failedPlatforms: instagramFailures },
+        { status: 422 }
+      );
+    }
+
+    // Past-due posts go a minute out so Zernio queues them (see scheduleTiming). Worked out after
+    // compressing, which can take minutes, so "a minute from now" is still in the future.
+    const { pastDue: isPastDue, timing } = scheduleTiming(localDateTime, clientTimezone);
+
     const requestBody = {
       content: finalContent,
-      platforms: platformsWithCaptions,
+      platforms: instagram.platforms,
       ...timing,
-      ...(lateMediaUrl
-        ? {
-            mediaItems: [
-              {
-                // Zernio rejects a type that contradicts the URL's extension
-                type: mediaType === 'video' || isVideoMediaUrl(lateMediaUrl) ? 'video' : 'image',
-                url: lateMediaUrl
-              },
-              ...extraMediaItems,
-            ],
-          }
-        : {}),
+      ...(mediaItems.length > 0 ? { mediaItems } : {}),
     };
 
     logger.debug('LATE request body', {
@@ -330,7 +397,9 @@ export async function POST(request: NextRequest) {
     });
 
     // Platforms publish independently: keep the accounts that went through, report the rest
-    const { scheduledAccounts, failedPlatforms } = splitAccountsByOutcome(requestedAccounts, platformOutcomes(lateData));
+    const split = splitAccountsByOutcome(sentAccounts, platformOutcomes(lateData));
+    const scheduledAccounts = split.scheduledAccounts;
+    const failedPlatforms = [...instagramFailures, ...split.failedPlatforms];
 
     if (scheduledAccounts.length === 0) {
       logger.error('Zernio failed every platform of the post', { latePostId, failedPlatforms });
@@ -405,8 +474,14 @@ export async function POST(request: NextRequest) {
         captionVersion: sentVersion,
         note: `${isPastDue ? 'Posted now' : `Scheduled for ${localDateTime}`} to ${scheduledAccounts
           .map((a) => a.displayName || a.username || a.platform)
-          .join(', ')}${failedPlatforms.length ? ` (failed: ${failedPlatforms.map((f) => `${f.name}: ${f.error}`).join('; ')})` : ''}`,
-        snapshot: { late_post_id: latePostId, platforms: scheduledAccounts.map((a) => a.platform) },
+          .join(', ')}${failedPlatforms.length ? ` (failed: ${failedPlatforms.map((f) => `${f.name}: ${f.error}`).join('; ')})` : ''}${
+          instagram.prepared.some((p) => p.changed) ? ' (Instagram got a compressed copy of the video)' : ''
+        }`,
+        snapshot: {
+          late_post_id: latePostId,
+          platforms: scheduledAccounts.map((a) => a.platform),
+          ...(instagram.prepared.length ? { instagram_prepared_media: instagram.prepared } : {}),
+        },
       });
     } catch (historyError) {
       logger.error('Failed to record send in post history:', historyError);

@@ -10,7 +10,7 @@ that replaces the old one) — never as a side effect of another task.
 Every entry below is backed by `CLAUDE.md`, a code comment or a commit message. Where the reason was never
 written down, the entry says "Why: not recorded — inferred: …".
 
-How to add an entry: copy the template, use the next free number (**D-038**, then bump this), keep it short and plain. When a decision is
+How to add an entry: copy the template, use the next free number (**D-039**, then bump this), keep it short and plain. When a decision is
 replaced, don't delete the old entry — add "**Replaced by D-NNN**" to its title line and write the new one.
 
 ```
@@ -284,3 +284,24 @@ Names: the posting provider **LATE** (getlate.dev) is now called **Zernio**; sam
 - **Why:** `subscriptions.max_ai_credits_per_month` is overwritten by every Stripe plan update, so packs stored there disappeared (B-054). Stripe re-sends webhooks, so adding credits must be safe to repeat.
 - **Don't:** add bought credits to `subscriptions`, or add credits anywhere except through `addPurchasedCredits`. Don't catch-and-ignore a failed top-up: the webhook must answer 500 so Stripe retries.
 - **Where:** `src/lib/subscriptionHelpers.ts`, `src/app/api/stripe/webhook/route.ts`, `src/lib/subscriptionMiddleware.ts`, `src/lib/aiCredits.ts`
+
+### D-038: Big Instagram videos are compressed by Zernio v2 before scheduling, for Instagram only
+- **Date:** 2026-12-24
+- **Decision:** Before `/api/late/schedule-post` sends a post, an Instagram video over 280MB (Story: 90MB) is compressed
+  with Zernio's v2 media preparation (`POST https://api.zernio.com/v2/media/preparations`, polled with
+  `GET /v2/jobs/{id}`) and the result goes in that Instagram account's `customMedia`. Posts stay on v1. Other platforms
+  keep the original file. The idempotency key is made from the file URL + target (+ attempt), and results are cached in
+  `zernio_media_preparations`. If compression outlasts ~200s or is rate limited, the route answers 202
+  `media_preparing` and the browser re-sends the same request (`postToSchedule`) until it's done (up to an hour).
+- **Why:** Meta refuses Reels over 300MB and Story videos over 100MB at publish time, so a 396MB Feijoa Reel was
+  accepted by Zernio and failed later. v1 `/v1/media/prepare` refuses anything over 200MB (413), so it can't help; v2
+  takes up to 1GB. Thresholds sit under the hard limits because the limit is where it fails, not where it's safe.
+  `customMedia` keeps Facebook/TikTok/YouTube on the full-quality original. The browser retry is used because a
+  re-encode can outlast the route's 300s limit and there's no frequent cron to finish it server-side; the same key
+  returns the same job, so retrying never compresses twice or posts twice.
+- **Don't:** use v1 `/v1/media/prepare` for this; prepare videos for every platform; drop the `Idempotency-Key` or
+  make it random; call `/api/late/schedule-post` with plain `fetch` (a 202 is not success); move the whole app to v2
+  as a side effect (that's one deliberate change, CLAUDE.md "LATE is now Zernio").
+- **Where:** `src/lib/zernio/mediaPreparation.ts`, `src/lib/zernio/mediaPreparationStore.ts`, `src/lib/zernio/api.ts`
+  (`zernioV2`), `src/lib/instagramVideoLimits.ts`, `src/lib/schedulePostClient.ts`, `src/app/api/late/schedule-post/route.ts`,
+  `migrations/044-zernio-media-preparations.sql`

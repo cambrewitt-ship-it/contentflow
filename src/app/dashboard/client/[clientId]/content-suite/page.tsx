@@ -74,6 +74,8 @@ interface PageProps {
 
 import { useContentStore } from '@/lib/contentStore'
 import { CaptionTextarea } from '@/components/caption-library/CaptionTextarea'
+import { InstagramVideoSizeNotice, MediaPreparingBanner } from '@/components/InstagramVideoNotices'
+import { postToSchedule } from '@/lib/schedulePostClient'
 
 export default function ContentSuitePage({ params }: PageProps) {
   const { clientId } = use(params)
@@ -971,6 +973,8 @@ function ContentSuiteContent({
   
   // State for scheduling
   const [isScheduling, setIsScheduling] = useState(false)
+  // Set while a post waits for Zernio to compress its Instagram video
+  const [mediaPreparingMessage, setMediaPreparingMessage] = useState<string | null>(null)
 
   // Left card mode: build a single post, or run the Content Agent.
   // ?mode=agent opens straight into the agent.
@@ -1231,21 +1235,19 @@ function ContentSuiteContent({
 
       // Step 5: Schedule via LATE API using the real UUID postId
       console.log('Scheduling post via LATE API...')
-      const scheduleResponse = await fetch('/api/late/schedule-post', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken}`
-        },
-        body: JSON.stringify({
+      // Waits (and asks again) while Zernio compresses an oversized video for Instagram
+      const scheduleResponse = await postToSchedule(
+        {
           postId: calendarPostId,
           caption: selectedCaption,
           lateMediaUrl: lateMediaUrl,
           scheduledDateTime: scheduledDateTimeStr,
           selectedAccounts,
           clientId: clientId
-        })
-      })
+        },
+        accessToken,
+        { onWaiting: (info) => setMediaPreparingMessage(info.message) }
+      ).finally(() => setMediaPreparingMessage(null))
 
       if (!scheduleResponse.ok) {
         if (scheduleResponse.status === 403) {
@@ -1967,6 +1969,7 @@ function ContentSuiteContent({
 
   return (
     <div className="min-h-screen bg-background">
+      <MediaPreparingBanner message={mediaPreparingMessage} />
       {/* Action bar */}
       {isEditing && (
         <div className="mx-3 mt-3 md:mx-6 md:mt-4 rounded-2xl border border-gray-200/80 bg-white/85 px-4 py-3 shadow-card backdrop-blur-xl flex items-center justify-between">
@@ -2464,6 +2467,11 @@ function ContentSuiteContent({
                           </div>
                         )
                       })}
+                      {/* Never blocks the upload: the Instagram copy is compressed when it's scheduled */}
+                      <InstagramVideoSizeNotice
+                        className="w-full"
+                        media={uploadedImages.map((m) => ({ size: m.file?.size, mediaType: m.mediaType, type: m.file?.type }))}
+                      />
                     </div>
 
                     {/* Dropdowns on Right - Fixed position */}

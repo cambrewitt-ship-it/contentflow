@@ -10,7 +10,7 @@ This file lists known problems and past bugs. For each one it records what peopl
 - **Fixing a bug?** Add or update an entry in the same change (same commit) as the fix. Fill in all five fields and give the real cause. If nobody knows the cause, write "Cause: not recorded".
 - **Fixed something listed under Open?** Move the entry to "Fixed bugs", keep its number, and set the Status to `Fixed YYYY-MM-DD (commit abc1234)`.
 - **Changing code in a fragile area** (see the table at the end)? Read the matching entries and their "Don't re-break" lines before you start.
-- Numbers never change. A new entry takes the next free number: **B-060**.
+- Numbers never change. A new entry takes the next free number: **B-062**.
 - "Zernio" and "LATE" mean the same posting service (see CLAUDE.md). The code still says LATE.
 
 Template:
@@ -128,9 +128,23 @@ Every Open item below was checked against the code on 2026-12-21. "Limitation" m
 - **Fix:** Not fixed in code (nothing is wrong there). In GitHub → repo Settings → Secrets and variables → Actions, add `APP_URL` (the live site address, e.g. `https://yourdomain.com`, no trailing slash) and `CRON_SECRET` (the same value as `CRON_SECRET` in Vercel's production env vars). Then use "Run workflow" on one cron to check it goes green.
 - **Don't re-break:** Every `.github/workflows/cron-*.yml` needs both secrets. If `CRON_SECRET` changes in Vercel, change it in GitHub too.
 
+### B-061: Anyone can get an upload URL for the media bucket
+- **Status:** Open (found 2026-12-24, not fixed)
+- **Symptom:** None seen yet. Risk: someone outside the app could upload files (up to 500MB each) to the public `media` bucket.
+- **Cause:** `GET /api/upload-presigned-url` (`src/app/api/upload-presigned-url/route.ts`) hands out signed upload URLs without checking who is asking: no `requireAuth`, share token or portal token (the middleware only rate-limits it, D-036). Both signed-in agency users (`src/lib/blobUpload.ts`) and portal/approval pages without a login may call it, so the fix has to accept either.
+- **Fix:** Not done. Check a signed-in user or a valid portal token before creating the URL.
+- **Don't re-break:** —
+
 ---
 
 ## 2. Fixed bugs (newest first)
+
+### B-060: Instagram Reel failed to publish because the video was over 300MB
+- **Status:** Fixed 2026-12-24
+- **Symptom:** A scheduled Feijoa Instagram post was accepted when it was scheduled, then failed at publish time. The video was 396MB.
+- **Cause:** Meta's Instagram API refuses a Reel (or feed/carousel video) over 300MB and a Story video over 100MB. The app sent the original file to every platform, and Zernio's automatic compression doesn't cover Reels or carousel videos over 300MB ("fails unless you prepare it first"). Zernio's v1 `/v1/media/prepare` can't help: it refuses files over 200MB.
+- **Fix:** `/api/late/schedule-post` now runs `prepareInstagramCopies` (`src/lib/zernio/mediaPreparation.ts`) first: an Instagram video over 280MB (Story 90MB) is compressed by Zernio v2 (`POST /v2/media/preparations`, polled with `GET /v2/jobs/{id}`), and only the Instagram account gets the compressed file (`customMedia`). Long encodes and rate limits answer 202 and the browser re-sends (`src/lib/schedulePostClient.ts`). Results are cached in `zernio_media_preparations` (migration 044). Files that can't go (over 1GB, HDR over 300MB, still too big) fail the Instagram account with a plain reason. Upload screens show a note when a video is over the limit (`InstagramVideoSizeNotice`). Decision D-038.
+- **Don't re-break:** Every path that sends video to Instagram through Zernio goes through `prepareInstagramCopies`. Don't use v1 `/v1/media/prepare` for videos; keep the `Idempotency-Key` derived from the file, not random; call the schedule route with `postToSchedule`, not plain `fetch`. Tests: `src/lib/zernio/mediaPreparation.test.ts`.
 
 ### B-059: Dashboard crashed with "Application error: a client-side exception has occurred" for one-brand accounts
 - **Status:** Fixed 2026-12-22 (commit 81d58f0)
@@ -455,7 +469,7 @@ These parts of the app have been fixed most often. After changing anything here,
 
 | Area | Why it breaks | Main files | What to check after changing it |
 |---|---|---|---|
-| Scheduling to Zernio | Zernio's response shapes, size limits and timing; several Zernio posts per calendar post; the caption must match what was approved | `src/app/api/late/schedule-post/route.ts`, `src/lib/lateReschedule.ts`, `src/lib/lateMedia.ts`, `src/lib/captionLibraryServer.ts` | Schedule a photo, a carousel, a video and a past-due post to two accounts. Then move it and delete it, and confirm Zernio matches (B-013, B-019, B-027, B-030) |
+| Scheduling to Zernio | Zernio's response shapes, size limits and timing; several Zernio posts per calendar post; the caption must match what was approved; Instagram's video size limits | `src/app/api/late/schedule-post/route.ts`, `src/lib/lateReschedule.ts`, `src/lib/lateMedia.ts`, `src/lib/captionLibraryServer.ts`, `src/lib/zernio/mediaPreparation.ts` | Schedule a photo, a carousel, a video and a past-due post to two accounts. Schedule a video over 300MB to Instagram + Facebook (Instagram gets the compressed copy, Facebook the original). Then move it and delete it, and confirm Zernio matches (B-013, B-019, B-027, B-030, B-060) |
 | Calendar loading and drag and drop | Row limits, UUID keys, optimistic updates, live polling | `src/app/dashboard/client/[clientId]/calendar/page.tsx`, `src/components/TrelloBoardCalendar.tsx`, `ColumnViewCalendar.tsx`, `src/app/api/calendar/scheduled/route.ts` | Client with 200+ posts. Drag to a day, to another week and to "Add a post". Network tab shows no repeating fetches (B-015, B-020, B-044) |
 | Approvals, comments, history | Several tables keyed by `post_type`, single-value fields that get overwritten, actor stamping | `src/app/api/portal/approvals/route.ts`, `src/app/api/approval-sessions/*`, `src/lib/postComments.ts`, `src/lib/postHistory.ts`, `src/lib/approvalWatchers.ts` | Approve, improve and comment from the portal and from an approval link. Check the thread, the history and the email (B-016, B-017) |
 | Social account connection (OAuth) | Cookies, host names, public routes, Zernio's callback parameters | `src/app/api/late/oauth-callback/route.ts`, `facebook-callback/route.ts`, `src/lib/returnPath.ts`, `src/lib/requestAppUrl.ts`, `src/middleware.ts`, `src/app/oauth/complete/page.tsx` | Connect Instagram and Facebook in a fresh browser and on a phone (B-023) |

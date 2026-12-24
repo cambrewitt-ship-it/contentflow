@@ -15,6 +15,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import logger from '@/lib/logger';
+import { InstagramVideoSizeNotice } from '@/components/InstagramVideoNotices';
 
 interface UploadedMedia {
   id: string;
@@ -647,6 +648,10 @@ export function PortalCreatePostModal({ open, onClose, token, clientId, weekStar
                       <Plus className="w-5 h-5" />
                     </button>
                   </div>
+                  <InstagramVideoSizeNotice
+                    className="mt-2"
+                    media={mediaList.map((m) => ({ size: m.file?.size, mediaType: m.mediaType, type: m.file?.type }))}
+                  />
                 </div>
               )}
             </div>

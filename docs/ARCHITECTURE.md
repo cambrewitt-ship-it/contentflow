@@ -8,7 +8,8 @@ doc stays one level higher. `docs/archive/` is old and often wrong: don't rely o
 
 Naming: the social posting provider is **Zernio (called LATE in the code)** — routes `src/app/api/late/*`,
 env `LATE_API_KEY`, column `clients.late_profile_id`, base URL `https://getlate.dev/api/v1`. Don't rename these
-as a side effect of other work.
+as a side effect of other work. One exception uses Zernio's v2 API (`https://api.zernio.com/v2`, same key): video
+media preparation for Instagram (D-038).
 
 ## 1. What ContentFlow is
 
@@ -116,7 +117,7 @@ flowchart LR
 | Area | Files |
 |---|---|
 | Supabase + auth | `supabaseServer.ts`, `supabaseClient.ts`, `authHelpers.ts`, `portalAuth.ts`, `portalMembers.ts`, `approvalSessions.ts`, `ingestAuth.ts`, `cronAuth.ts`, `authedFetch.ts` |
-| Zernio | `zernio/api.ts` (client + comments/accounts/automations/webhooks), `zernio/webhook.ts`, `lateReschedule.ts`, `lateMedia.ts`, `socialAccounts.ts`, `targetPlatforms.ts`, `platformLimits.ts` |
+| Zernio | `zernio/api.ts` (client + comments/accounts/automations/webhooks; `zernioV2` for the one v2 call), `zernio/webhook.ts`, `zernio/mediaPreparation.ts` + `mediaPreparationStore.ts` (compress Instagram's copy of big videos), `lateReschedule.ts`, `lateMedia.ts`, `socialAccounts.ts`, `targetPlatforms.ts`, `platformLimits.ts`, `instagramVideoLimits.ts`, `schedulePostClient.ts` |
 | AI writing | `aiModel.ts`, `openaiParams.ts`, `brandVoice.ts`, `calendarVoice.ts`, `captionPlaybook.ts`, `captionFeedback.ts`, `candidateCaption.ts`, `captionStream.ts`, `hookScore.ts`, `hookFormulas.ts`, `captionLint.ts`, `humanizer/`, `websiteAnalysis.ts`, `ai-utils.ts`, `ai-monitoring.ts` |
 | Content Agent | `autopilot-engine.ts` (`generateContentPlan`, `regenerateCaption`), `autopilot-agent/` (loop, tools, context, briefs), `autopilot-gapfill.ts`, `preference-engine.ts` |
 | Analytics + reports | `analytics/` (`store.ts` snapshot + `getPerformancePrompt`, `insights.ts`, `audience.ts`, `audienceFacts.ts`, `visuals.ts`, `reports.ts`, `zernio.ts`) |
@@ -241,6 +242,8 @@ but they carry no credentials, so the target route can't check access (B-056). P
 | Validate input | zod schemas in `src/lib/validators.ts`, `isValidUUID` | write new ad-hoc regexes |
 | Call Zernio | `zernio()` and friends in `src/lib/zernio/api.ts` | add another raw `fetch('https://getlate.dev/...')` (19 files still do) |
 | Upload media to Zernio | `toLateMediaItem` / `uploadBufferToLateViaPresign` (`src/lib/lateMedia.ts`) | post large files through our own route body (413s) |
+| Send video to Instagram | `prepareInstagramCopies` (`src/lib/zernio/mediaPreparation.ts`, v2 media preparation; limits in `src/lib/instagramVideoLimits.ts`) | send an Instagram video over 300MB (Story 100MB) as is, or use v1 `/v1/media/prepare` (refuses over 200MB) |
+| Call `/api/late/schedule-post` from the browser | `postToSchedule` (`src/lib/schedulePostClient.ts`) | call it with plain `fetch`: it can answer 202 `media_preparing`, which means "ask again", not success |
 | Name a social account | `accountShortName` / `accountFullName` / `accountNames` / `platformName` (`src/lib/socialAccounts.ts`) | read `account.name` (Zernio sends `displayName`/`username`) |
 | Move or delete a scheduled post | `zernioPostIdsForPost`, `deleteZernioPosts`, `syncLateSchedule` (`src/lib/lateReschedule.ts`) | touch only `late_post_id` (a post can have several Zernio posts) |
 | Send Facebook a caption with names instead of @handles | `withFacebookCaptions` (`src/lib/captionLibraryServer.ts`) | send the Instagram caption to Facebook |

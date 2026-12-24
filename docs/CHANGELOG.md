@@ -18,6 +18,8 @@ provider **LATE** was renamed **Zernio** in late 2026; the code still says LATE.
 
 ## December 2026
 
+- **2026-12-24** — Videos over 300MB can go to Instagram: when you schedule one, the Instagram copy is compressed first (this can take a few minutes; a note says so, keep the page open) and other platforms still get the original. Upload screens show a note when a video is over Instagram's limit. A video that can't be compressed (over 1GB, or HDR) now fails with a plain reason when you schedule it, instead of failing later at publish time. Needs migration 044 run in Supabase to remember compressed copies between tries.
+
 - **2026-12-22** — Accounts with one business profile can open their dashboard again: since mid-November it crashed straight after login with "Application error: a client-side exception has occurred", in every browser. (commit 81d58f0)
 - **2026-12-22** — The History section in the post window starts closed (click it to open). A warning still shows when the copy sent to Zernio is out of date.
 - **2026-12-22** — Video posts schedule again: they failed with "Media upload failed" and a page of code, to any platform. Upload errors now show a plain reason.

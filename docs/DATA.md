@@ -74,6 +74,18 @@ flowchart LR
 4. **Sent to Zernio.** `POST /api/late/schedule-post` (`src/app/api/late/schedule-post/route.ts`):
    - re-reads the post and refuses with 409 `caption_changed` if the saved caption ≠ `expectedCaption`;
    - uploads media to Zernio if needed (`src/lib/lateMedia.ts`, `/api/late/upload-media`);
+   - **Instagram video over the size limit** (Reel/feed/carousel video over 280MB, Story over 90MB; Meta's hard
+     limits are 300MB/100MB): `prepareInstagramCopies` (`src/lib/zernio/mediaPreparation.ts`) reads each video's size
+     with a HEAD request, asks Zernio v2 to compress it (`POST https://api.zernio.com/v2/media/preparations`, target
+     `instagram`/`instagram_story`, `Idempotency-Key` from the file URL + target), polls `GET /v2/jobs/{id}`, and puts
+     the compressed `result.url` in that Instagram account's `customMedia`. Other platforms get the original file.
+     Results are cached in `zernio_media_preparations` (044). If it isn't done within ~200s, or Zernio's limit of 60
+     preparations/hour says wait, the route answers **202 `media_preparing`** without sending anything, and the
+     browser (`postToSchedule`, `src/lib/schedulePostClient.ts`) asks again with the same body until it's done.
+     A file that can't go (over 1GB, HDR over 300MB, still over the limit after compressing) drops only the Instagram
+     account, reported in `failedPlatforms`; when Instagram was the only account, the route answers 422
+     `instagram_media_failed`, sets `late_status = 'failed'` (unless an earlier send scheduled the post) and writes
+     a `send_blocked` history row with the reason;
    - sends **one** Zernio post with all chosen accounts in `platforms[]` (Facebook captions rebuilt by
      `withFacebookCaptions`, `src/lib/captionLibraryServer.ts`);
    - updates `calendar_scheduled_posts`: `late_post_id`, `late_status = 'scheduled'`, `platforms_scheduled`
@@ -219,6 +231,9 @@ flowchart LR
   `analyze-media` Supabase Edge Function (`supabase/functions/analyze-media/`, called from the Media Gallery
   page) fills the `ai_*` columns.
 - Before sending to Zernio, media is copied to Zernio's own storage (`/v1/media`, `/v1/media/presign`).
+  Videos are the exception: they go to Zernio by their public `media` bucket URL (re-hosting can run the
+  function out of memory, B-058). An Instagram video over the limit gets a compressed copy made by Zernio
+  (see 1.1 step 4); the original stays as it is for every other platform.
 - Derived files cached in `media`: `playable/` (MP4 versions, `src/lib/playableVideo.ts`),
   `email-thumbnails/` and `video-frames/` (`src/lib/emailMedia.ts`).
 
@@ -348,6 +363,12 @@ that cron in `.github/workflows/`).
 | `client_ad_posts` | Ad posts (dark/boosted) whose comments are tracked | `client_id`, `platform`, `post_id`, `ad_id`, `last_synced_at` | `lib/comments/store.ts`, `/api/clients/[clientId]/comments/ad-posts` | same |
 | `client_feed_checks` | Feed Checker findings per post | `client_id`, `source`, `post_ref`, `late_post_id`, `calendar_post_id`, `issues`, `tov_score`, `status` | `lib/feedChecker/check.ts` | same, `/api/clients/[clientId]/feed-checker/checks/[checkId]`, `/api/analytics/portfolio` |
 | `zernio_webhook_events` | Webhook event ids already handled (dedupe) | `id`, `event`, `received_at` | `/api/late/webhook` | `/api/late/webhook` (via unique id) |
+
+### Zernio media
+
+| Table | Holds | Key columns | Written by | Read by |
+|---|---|---|---|---|
+| `zernio_media_preparations` | Instagram copies Zernio compressed, per source file + target (044). Server-only (RLS on, no policies) | `source_url` + `target` (unique), `status` (`queued`/`running`/`succeeded`/`failed`/`retry_later`), `job_id`, `idempotency_key`, `attempt`, `prepared_url`, `changed`, `error_code`, `error_message`, `retry_after`, `client_id` | `lib/zernio/mediaPreparationStore.ts` (from `/api/late/schedule-post`) | same |
 
 ### Competitor research
 
@@ -510,6 +531,7 @@ files numbered 017.
 | 041 | `041-recover-approval-comments.sql` | Allows `portal_upload` comments; backfills lost feedback into `post_comments` | Assumed yes (not recorded before Dec 2026) |
 | 042 | `042-post-version-history.sql` | Version-history columns, `post_versions`, history trigger, new notification types | Assumed yes (not recorded before Dec 2026) |
 | 043 | `043-ai-credit-purchases.sql` | `ai_credit_purchases`, function `apply_ai_credit_purchase` (bought credits added once per checkout), makes sure `user_profiles.ai_credits_purchased` exists | **Not yet — run by hand** |
+| 044 | `044-zernio-media-preparations.sql` | `zernio_media_preparations` (cache of Instagram video compression). Until run, compression still works but isn't cached between requests | **Not yet — run by hand** |
 
 Tables older than 001 (`clients`, `projects`, `posts`, `calendar_*`, `scheduled_posts`, `subscriptions`,
 `user_profiles`, `client_uploads`, approval tables, tags…) were made with the loose SQL files now in

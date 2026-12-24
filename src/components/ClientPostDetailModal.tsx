@@ -45,6 +45,7 @@ import { PostComments } from "@/components/social-comments/PostComments";
 import { PostHistory } from "@/components/post-history/PostHistory";
 import { FirstCommentField } from "@/components/social-comments/FirstCommentField";
 import { accountFullName, platformName } from "@/lib/socialAccounts";
+import { InstagramVideoSizeNotice } from "@/components/InstagramVideoNotices";
 
 interface ApprovalStep {
   id: string;
@@ -220,6 +221,8 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
   const [editorIndex, setEditorIndex] = useState<number | null>(null);
   const [savingMediaIndex, setSavingMediaIndex] = useState<number | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  // The file just swapped in, for the "over Instagram's limit" notice (a stored URL has no size)
+  const [swappedInFile, setSwappedInFile] = useState<File | null>(null);
   // Once a post is with Zernio (LATE), it publishes the image it was sent — changing
   // ours wouldn't change theirs, so editing waits until it's unscheduled.
   const sentToZernio = post.late_status === "scheduled" || post.late_status === "published";
@@ -273,6 +276,7 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
     try {
       const { url } = await uploadMediaToBlob(file, `content-${Date.now()}-${file.name}`);
       await saveReplacement(index, url);
+      setSwappedInFile(file);
     } catch (err) {
       logger.error("Failed to replace post photo:", err);
       setMediaError("Couldn't upload the new photo. Please try again.");
@@ -676,6 +680,12 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
                     </p>
                   )}
                   {mediaError && <p className="mt-1.5 text-[11px] text-red-600">{mediaError}</p>}
+                  {swappedInFile && (
+                    <InstagramVideoSizeNotice
+                      className="mt-1.5"
+                      media={[{ size: swappedInFile.size, type: swappedInFile.type }]}
+                    />
+                  )}
                 </div>
               )}
 

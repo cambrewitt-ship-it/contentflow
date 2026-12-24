@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { CaptionTextarea } from '@/components/caption-library/CaptionTextarea';
 import { CaptionToolsPanel } from '@/components/caption-tools/CaptionToolsPanel';
+import { InstagramVideoSizeNotice } from '@/components/InstagramVideoNotices';
 
 interface Project {
   id: string;
@@ -476,6 +477,10 @@ function CreatePostModalContent({
                       <Plus className="w-5 h-5" />
                     </button>
                   </div>
+                  <InstagramVideoSizeNotice
+                    className="mt-2"
+                    media={uploadedImages.map((img) => ({ size: img.file?.size, mediaType: img.mediaType, type: img.file?.type }))}
+                  />
                 </div>
               )}
             </div>
