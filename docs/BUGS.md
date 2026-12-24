@@ -10,7 +10,7 @@ This file lists known problems and past bugs. For each one it records what peopl
 - **Fixing a bug?** Add or update an entry in the same change (same commit) as the fix. Fill in all five fields and give the real cause. If nobody knows the cause, write "Cause: not recorded".
 - **Fixed something listed under Open?** Move the entry to "Fixed bugs", keep its number, and set the Status to `Fixed YYYY-MM-DD (commit abc1234)`.
 - **Changing code in a fragile area** (see the table at the end)? Read the matching entries and their "Don't re-break" lines before you start.
-- Numbers never change. A new entry takes the next free number: **B-062**.
+- Numbers never change. A new entry takes the next free number: **B-063**.
 - "Zernio" and "LATE" mean the same posting service (see CLAUDE.md). The code still says LATE.
 
 Template:
@@ -138,6 +138,13 @@ Every Open item below was checked against the code on 2026-12-21. "Limitation" m
 ---
 
 ## 2. Fixed bugs (newest first)
+
+### B-062: Scheduling a big video failed with "Media upload failed … (error 504)"
+- **Status:** Fixed 2026-12-24
+- **Symptom:** Scheduling the 396MB Feijoa video from the calendar failed before it reached Zernio: `/api/late/upload-media` answered 504 `FUNCTION_INVOCATION_TIMEOUT`, and the alert said "the server couldn't process this photo or video (error 504)".
+- **Cause (most likely; the stored URL and Vercel log weren't checked):** `upload-media` (and `toLateMediaItem` for carousel items) only recognised a video by its URL's extension or by starting a download and reading its Content-Type, with no timeout. When that check missed, they downloaded the whole file into the function and re-uploaded it to Zernio, which can't finish inside the 300s limit. Same family as B-058.
+- **Fix:** `getRemoteMediaInfo` + `shouldPassByUrl` (`src/lib/lateMedia.ts`) check a stored file with HEAD (no download) first: a video by extension or Content-Type, or anything over 30MB (`MAX_REHOST_BYTES`; photos are compressed in the browser), goes to Zernio by its public URL. Only small photos are downloaded, with a 60s timeout. Used by `/api/late/upload-media` and `toLateMediaItem`. Tests: `src/lib/lateMedia.test.ts`.
+- **Don't re-break:** Never download a file into a function without checking its size first (HEAD), and give every server-side media fetch a timeout.
 
 ### B-060: Instagram Reel failed to publish because the video was over 300MB
 - **Status:** Fixed 2026-12-24 (commit 59bf06e)

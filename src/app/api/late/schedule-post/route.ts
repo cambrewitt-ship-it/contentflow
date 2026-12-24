@@ -31,8 +31,9 @@ export const maxDuration = 300;
 
 // How long this request waits for Zernio to compress a video for Instagram. Longer encodes answer
 // 202 `media_preparing` and the browser asks again (src/lib/schedulePostClient.ts), getting the same
-// Zernio job back each time, so nothing is scheduled twice and nothing is compressed twice.
-const PREPARATION_BUDGET_MS = 200_000;
+// Zernio job back each time, so nothing is scheduled twice and nothing is compressed twice. Kept
+// short so the person sees "compressing, you can close this" within seconds, not after minutes.
+const PREPARATION_BUDGET_MS = 25_000;
 
 // Platforms that reject posts without a photo or video
 const MEDIA_REQUIRED_PLATFORMS = new Set(['instagram', 'tiktok', 'youtube', 'pinterest']);

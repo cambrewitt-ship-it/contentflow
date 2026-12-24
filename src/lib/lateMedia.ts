@@ -281,8 +281,59 @@ function isTrustedMediaHost(url: URL): boolean {
   );
 }
 
-// Turns a stored media URL into a LATE media item, re-hosting it on LATE when it lives in our storage
-export async function toLateMediaItem(mediaUrl: string): Promise<{ type: 'image' | 'video'; url: string }> {
+export type RemoteMediaInfo = { size: number | null; contentType: string | null };
+
+/**
+ * Size and type of a hosted file without downloading it: HEAD, then a 1-byte range GET for hosts
+ * that don't answer HEAD with a length. Never reads the body, so it's safe for a 1GB video.
+ */
+export async function getRemoteMediaInfo(url: string, fetchImpl: typeof fetch = fetch): Promise<RemoteMediaInfo> {
+  try {
+    const head = await fetchImpl(url, { method: 'HEAD', signal: AbortSignal.timeout(10_000), cache: 'no-store' });
+    const length = Number(head.headers.get('content-length'));
+    if (head.ok && Number.isFinite(length) && length > 0) {
+      return { size: length, contentType: head.headers.get('content-type') };
+    }
+    const ranged = await fetchImpl(url, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-0' },
+      signal: AbortSignal.timeout(10_000),
+      cache: 'no-store',
+    });
+    const total = Number(ranged.headers.get('content-range')?.split('/')[1]);
+    await ranged.body?.cancel().catch(() => {});
+    return {
+      size: Number.isFinite(total) && total > 0 ? total : null,
+      contentType: head.headers.get('content-type') || ranged.headers.get('content-type'),
+    };
+  } catch (error) {
+    logger.warn('Could not read media size', { url: url.slice(0, 120), error: String(error) });
+    return { size: null, contentType: null };
+  }
+}
+
+/**
+ * Anything bigger than this is never downloaded into a function to re-host it, whatever its
+ * type says: photos are compressed in the browser before upload, so only videos get this big.
+ * Downloading and re-uploading a few hundred MB outlasts the function (504, B-062).
+ */
+export const MAX_REHOST_BYTES = 30 * 1024 * 1024;
+
+/**
+ * True when a hosted file should go to Zernio by its URL rather than be downloaded and re-hosted:
+ * it's a video (by extension or Content-Type), or it's too big to be one of our photos.
+ */
+export function shouldPassByUrl(url: string, info: RemoteMediaInfo): boolean {
+  if (isVideoMediaUrl(url)) return true;
+  if ((info.contentType ?? '').toLowerCase().startsWith('video/')) return true;
+  return info.size != null && info.size > MAX_REHOST_BYTES;
+}
+
+// Turns a stored media URL into a LATE media item, re-hosting it on LATE when it's a photo in our storage
+export async function toLateMediaItem(
+  mediaUrl: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<{ type: 'image' | 'video'; url: string }> {
   const parsed = new URL(mediaUrl);
   const looksLikeVideo = isVideoMediaUrl(mediaUrl);
 
@@ -291,10 +342,15 @@ export async function toLateMediaItem(mediaUrl: string): Promise<{ type: 'image'
   }
 
   // Videos go to Zernio straight from our public storage: re-hosting means holding the whole
-  // file in memory, which can crash the function for a long video
-  if (looksLikeVideo) return { type: 'video', url: mediaUrl };
+  // file in memory and re-uploading it, which can crash or time out the function (B-058, B-062).
+  // Checked with HEAD first, so a video is never downloaded here.
+  const info = looksLikeVideo ? { size: null, contentType: null } : await getRemoteMediaInfo(mediaUrl, fetchImpl);
+  if (shouldPassByUrl(mediaUrl, info)) {
+    const isVideo = looksLikeVideo || !(info.contentType ?? '').toLowerCase().startsWith('image/');
+    return { type: isVideo ? 'video' : 'image', url: mediaUrl };
+  }
 
-  const response = await fetch(mediaUrl);
+  const response = await fetchImpl(mediaUrl, { signal: AbortSignal.timeout(60_000) });
   if (!response.ok) {
     throw new LateUploadError('Failed to fetch media from URL', 400, `${response.status} ${response.statusText}`);
   }

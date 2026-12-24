@@ -45,3 +45,23 @@ describe('postToSchedule', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('background sends (the app-wide banner)', () => {
+  it('lists a send while it waits on compression and removes it when it finishes', async () => {
+    const { getBackgroundSends } = await import('./schedulePostClient');
+    let release: () => void = () => {};
+    const sleep = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(preparing(10))
+      .mockResolvedValueOnce(new Response('{"success":true}', { status: 200 }));
+
+    const pending = postToSchedule({ caption: 'Feijoa season is here' }, 'token', { fetchImpl, sleep });
+    await vi.waitFor(() => expect(getBackgroundSends()).toHaveLength(1));
+    expect(getBackgroundSends()[0]).toMatchObject({ label: '“Feijoa season is here”', message: 'Compressing…' });
+
+    release();
+    expect((await pending).status).toBe(200);
+    expect(getBackgroundSends()).toEqual([]);
+  });
+});

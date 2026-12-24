@@ -10,6 +10,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
 import { loginUrlForCurrentPage } from "@/lib/returnPath";
+import { BackgroundSendsBanner } from "@/components/BackgroundSendsBanner";
 
 // Module-level cache: set to true once we confirm the user has ≥1 client.
 // Resets on hard page refresh (by design — keeps the gate accurate).
@@ -353,6 +354,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <MobileBottomNav clientId={clientIdForNav} onMenuClick={() => setSidebarOpen(true)} />
         )}
       </div>
+
+      {/* A post still being sent (Instagram video compressing): stays up on every page */}
+      <BackgroundSendsBanner />
     </div>
   );
 } 

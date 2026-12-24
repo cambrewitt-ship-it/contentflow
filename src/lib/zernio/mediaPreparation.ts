@@ -15,6 +15,7 @@
 import { createHash } from 'node:crypto';
 import logger from '@/lib/logger';
 import { ZernioV2Error, zernioV2 } from '@/lib/zernio/api';
+import { getRemoteMediaInfo, type RemoteMediaInfo } from '@/lib/lateMedia';
 import {
   INSTAGRAM_REEL_MAX_BYTES,
   INSTAGRAM_STORY_MAX_BYTES,
@@ -336,34 +337,7 @@ export async function prepareInstagramVideo(
 // ── Preparing a whole post's Instagram copy ─────────────────────────────────
 
 export type MediaItem = { type: 'image' | 'video'; url: string };
-export type RemoteMediaInfo = { size: number | null; contentType: string | null };
-
-/**
- * Size and type of a hosted file without downloading it: HEAD, then a 1-byte range GET for hosts
- * that don't answer HEAD with a length.
- */
-export async function getRemoteMediaInfo(url: string, fetchImpl: typeof fetch = fetch): Promise<RemoteMediaInfo> {
-  try {
-    const head = await fetchImpl(url, { method: 'HEAD', signal: AbortSignal.timeout(10_000), cache: 'no-store' });
-    const length = Number(head.headers.get('content-length'));
-    if (head.ok && Number.isFinite(length) && length > 0) {
-      return { size: length, contentType: head.headers.get('content-type') };
-    }
-    const ranged = await fetchImpl(url, {
-      method: 'GET',
-      headers: { Range: 'bytes=0-0' },
-      signal: AbortSignal.timeout(10_000),
-      cache: 'no-store',
-    });
-    const total = Number(ranged.headers.get('content-range')?.split('/')[1]);
-    await ranged.body?.cancel().catch(() => {});
-    return { size: Number.isFinite(total) && total > 0 ? total : null, contentType: ranged.headers.get('content-type') };
-  } catch (error) {
-    logger.warn('Could not read media size', { url: url.slice(0, 120), error: String(error) });
-    return { size: null, contentType: null };
-  }
-}
-
+export { getRemoteMediaInfo, type RemoteMediaInfo };
 export type InstagramFailure = { accountId: string; platform: string; error: string; code: string };
 
 export interface InstagramPreparationResult<P> {
@@ -378,11 +352,12 @@ export interface InstagramPreparationResult<P> {
 }
 
 export function pendingMessage(reason: 'processing' | 'rate_limited', retryAfterSeconds: number): string {
+  const keepOpen = 'You can close this window and keep working, but don’t close Content Manager until it’s done.';
   if (reason === 'rate_limited') {
     const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
-    return `The video is over Instagram's size limit and Zernio's compression queue is full right now. Your post will be sent automatically in about ${minutes} minute${minutes === 1 ? '' : 's'} — keep this page open.`;
+    return `Instagram’s copy of this video needs compressing and Zernio’s compression queue is full, so it’ll be sent automatically in about ${minutes} minute${minutes === 1 ? '' : 's'}. ${keepOpen}`;
   }
-  return 'Compressing the Instagram copy of your video (it’s over Instagram’s size limit). This can take a few minutes — keep this page open.';
+  return `Compressing Instagram’s copy of this video (it’s over Instagram’s 300MB limit). This can take several minutes; it’ll be scheduled automatically when it’s ready. ${keepOpen}`;
 }
 
 /**

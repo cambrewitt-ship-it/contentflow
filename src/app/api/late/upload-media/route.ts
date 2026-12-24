@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { isValidMediaData, base64ToBlob } from '../../../../lib/blobUpload';
 import logger from '@/lib/logger';
-import { uploadBufferToLate, LateUploadError, isVideoMediaUrl } from '@/lib/lateMedia';
+import { uploadBufferToLate, LateUploadError, isVideoMediaUrl, getRemoteMediaInfo, shouldPassByUrl } from '@/lib/lateMedia';
 
 // Configure route to accept larger payloads for video uploads
 export const runtime = 'nodejs';
@@ -61,8 +61,25 @@ export async function POST(request: Request) {
       // Fetch media from blob URL or HTTPS URL
       logger.info('Fetching media from URL', { url: imageBlob.substring(0, 100) });
 
+      // A video (or anything too big to be a photo) in public storage goes to Zernio by its URL.
+      // Decided with HEAD first, so it's never downloaded: downloading and re-uploading a few
+      // hundred MB outlasts the function (504 FUNCTION_INVOCATION_TIMEOUT, B-062) or runs it out
+      // of memory (B-058).
+      if (/^https:\/\//i.test(imageBlob)) {
+        const info = await getRemoteMediaInfo(imageBlob);
+        if (shouldPassByUrl(imageBlob, info)) {
+          const isVideoByType = !(info.contentType ?? '').toLowerCase().startsWith('image/');
+          logger.info('Large file or video by URL: handing Zernio the public URL instead of re-hosting it', {
+            url: imageBlob.substring(0, 100),
+            size: info.size,
+            contentType: info.contentType,
+          });
+          return NextResponse.json({ lateMediaUrl: imageBlob, mediaType: isVideoByType || isVideoMediaUrl(imageBlob) ? 'video' : 'image' });
+        }
+      }
+
       try {
-        const response = await fetch(imageBlob);
+        const response = await fetch(imageBlob, { signal: AbortSignal.timeout(60_000) });
         if (!response.ok) {
           logger.error('Failed to fetch media from URL', {
             status: response.status,

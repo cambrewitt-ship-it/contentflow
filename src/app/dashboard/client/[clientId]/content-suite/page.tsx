@@ -74,7 +74,7 @@ interface PageProps {
 
 import { useContentStore } from '@/lib/contentStore'
 import { CaptionTextarea } from '@/components/caption-library/CaptionTextarea'
-import { InstagramVideoSizeNotice, MediaPreparingBanner } from '@/components/InstagramVideoNotices'
+import { InstagramVideoSizeNotice } from '@/components/InstagramVideoNotices'
 import { postToSchedule } from '@/lib/schedulePostClient'
 
 export default function ContentSuitePage({ params }: PageProps) {
@@ -973,8 +973,6 @@ function ContentSuiteContent({
   
   // State for scheduling
   const [isScheduling, setIsScheduling] = useState(false)
-  // Set while a post waits for Zernio to compress its Instagram video
-  const [mediaPreparingMessage, setMediaPreparingMessage] = useState<string | null>(null)
 
   // Left card mode: build a single post, or run the Content Agent.
   // ?mode=agent opens straight into the agent.
@@ -1245,9 +1243,8 @@ function ContentSuiteContent({
           selectedAccounts,
           clientId: clientId
         },
-        accessToken,
-        { onWaiting: (info) => setMediaPreparingMessage(info.message) }
-      ).finally(() => setMediaPreparingMessage(null))
+        accessToken
+      )
 
       if (!scheduleResponse.ok) {
         if (scheduleResponse.status === 403) {
@@ -1969,7 +1966,6 @@ function ContentSuiteContent({
 
   return (
     <div className="min-h-screen bg-background">
-      <MediaPreparingBanner message={mediaPreparingMessage} />
       {/* Action bar */}
       {isEditing && (
         <div className="mx-3 mt-3 md:mx-6 md:mt-4 rounded-2xl border border-gray-200/80 bg-white/85 px-4 py-3 shadow-card backdrop-blur-xl flex items-center justify-between">

@@ -182,7 +182,7 @@ describe('prepareInstagramCopies', () => {
       { api, ...clock, mediaInfo: sizes({ [VIDEO]: 396 * MB }) }
     );
     expect(out.pending).toMatchObject({ reason: 'processing' });
-    expect(out.pending!.message).toMatch(/Compressing the Instagram copy/);
+    expect(out.pending!.message).toMatch(/Compressing Instagram’s copy.*don’t close Content Manager/);
     expect(clock.now()).toBeLessThanOrEqual(1_000_000 + 30_000);
   });
 

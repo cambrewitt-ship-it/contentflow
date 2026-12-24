@@ -291,8 +291,10 @@ Names: the posting provider **LATE** (getlate.dev) is now called **Zernio**; sam
   with Zernio's v2 media preparation (`POST https://api.zernio.com/v2/media/preparations`, polled with
   `GET /v2/jobs/{id}`) and the result goes in that Instagram account's `customMedia`. Posts stay on v1. Other platforms
   keep the original file. The idempotency key is made from the file URL + target (+ attempt), and results are cached in
-  `zernio_media_preparations`. If compression outlasts ~200s or is rate limited, the route answers 202
+  `zernio_media_preparations`. If compression outlasts ~25s or is rate limited, the route answers 202
   `media_preparing` and the browser re-sends the same request (`postToSchedule`) until it's done (up to an hour).
+  The wait is short on purpose so the person is told within seconds; `BackgroundSendsBanner` (dashboard layout) keeps
+  it on screen on every page, so the post window can be closed (only closing Content Manager stops it).
 - **Why:** Meta refuses Reels over 300MB and Story videos over 100MB at publish time, so a 396MB Feijoa Reel was
   accepted by Zernio and failed later. v1 `/v1/media/prepare` refuses anything over 200MB (413), so it can't help; v2
   takes up to 1GB. Thresholds sit under the hard limits because the limit is where it fails, not where it's safe.

@@ -804,6 +804,12 @@ export function ClientPostDetailModal({ post, onClose, getAccessToken, accountNa
                           ? `Schedule to ${accountFullName(pickedScheduleAccounts[0]) ?? platformName(pickedScheduleAccounts[0].platform)}`
                           : "Schedule"}
                       </button>
+                      {isScheduling && (
+                        <p className="text-[11px] leading-relaxed text-gray-500">
+                          You can close this window and keep working; it keeps sending in the background. Just don&apos;t close
+                          Content Manager until it&apos;s done.
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>

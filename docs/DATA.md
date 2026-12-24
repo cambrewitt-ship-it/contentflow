@@ -79,9 +79,11 @@ flowchart LR
      with a HEAD request, asks Zernio v2 to compress it (`POST https://api.zernio.com/v2/media/preparations`, target
      `instagram`/`instagram_story`, `Idempotency-Key` from the file URL + target), polls `GET /v2/jobs/{id}`, and puts
      the compressed `result.url` in that Instagram account's `customMedia`. Other platforms get the original file.
-     Results are cached in `zernio_media_preparations` (044). If it isn't done within ~200s, or Zernio's limit of 60
+     Results are cached in `zernio_media_preparations` (044). If it isn't done within ~25s, or Zernio's limit of 60
      preparations/hour says wait, the route answers **202 `media_preparing`** without sending anything, and the
      browser (`postToSchedule`, `src/lib/schedulePostClient.ts`) asks again with the same body until it's done.
+     Meanwhile `BackgroundSendsBanner` (dashboard layout) shows it on every page, so the post window can be closed;
+     closing or reloading Content Manager stops it (the browser asks first).
      A file that can't go (over 1GB, HDR over 300MB, still over the limit after compressing) drops only the Instagram
      account, reported in `failedPlatforms`; when Instagram was the only account, the route answers 422
      `instagram_media_failed`, sets `late_status = 'failed'` (unless an earlier send scheduled the post) and writes
@@ -232,7 +234,8 @@ flowchart LR
   page) fills the `ai_*` columns.
 - Before sending to Zernio, media is copied to Zernio's own storage (`/v1/media`, `/v1/media/presign`).
   Videos are the exception: they go to Zernio by their public `media` bucket URL (re-hosting can run the
-  function out of memory, B-058). An Instagram video over the limit gets a compressed copy made by Zernio
+  function out of memory, B-058, or past its time limit, B-062). `shouldPassByUrl` decides with a HEAD request:
+  a video by extension or Content-Type, or anything over 30MB, is never downloaded. An Instagram video over the limit gets a compressed copy made by Zernio
   (see 1.1 step 4); the original stays as it is for every other platform.
 - Derived files cached in `media`: `playable/` (MP4 versions, `src/lib/playableVideo.ts`),
   `email-thumbnails/` and `video-frames/` (`src/lib/emailMedia.ts`).
