@@ -140,7 +140,7 @@ Every Open item below was checked against the code on 2026-12-21. "Limitation" m
 ## 2. Fixed bugs (newest first)
 
 ### B-062: Scheduling a big video failed with "Media upload failed … (error 504)"
-- **Status:** Fixed 2026-12-24
+- **Status:** Fixed 2026-12-24 (commit c3c1407)
 - **Symptom:** Scheduling the 396MB Feijoa video from the calendar failed before it reached Zernio: `/api/late/upload-media` answered 504 `FUNCTION_INVOCATION_TIMEOUT`, and the alert said "the server couldn't process this photo or video (error 504)".
 - **Cause (most likely; the stored URL and Vercel log weren't checked):** `upload-media` (and `toLateMediaItem` for carousel items) only recognised a video by its URL's extension or by starting a download and reading its Content-Type, with no timeout. When that check missed, they downloaded the whole file into the function and re-uploaded it to Zernio, which can't finish inside the 300s limit. Same family as B-058.
 - **Fix:** `getRemoteMediaInfo` + `shouldPassByUrl` (`src/lib/lateMedia.ts`) check a stored file with HEAD (no download) first: a video by extension or Content-Type, or anything over 30MB (`MAX_REHOST_BYTES`; photos are compressed in the browser), goes to Zernio by its public URL. Only small photos are downloaded, with a 60s timeout. Used by `/api/late/upload-media` and `toLateMediaItem`. Tests: `src/lib/lateMedia.test.ts`.

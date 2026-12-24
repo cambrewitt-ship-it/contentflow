@@ -18,7 +18,7 @@ provider **LATE** was renamed **Zernio** in late 2026; the code still says LATE.
 
 ## December 2026
 
-- **2026-12-24** — Scheduling a very large video no longer fails with "Media upload failed … (error 504)": videos are passed to Zernio by link instead of being downloaded and re-uploaded. While an Instagram video is being compressed, a note appears within seconds (not minutes), stays on screen on every page, and says you can close the post window and keep working as long as Content Manager stays open; the browser asks before you close it.
+- **2026-12-24** — Scheduling a very large video no longer fails with "Media upload failed … (error 504)": videos are passed to Zernio by link instead of being downloaded and re-uploaded. While an Instagram video is being compressed, a note appears within seconds (not minutes), stays on screen on every page, and says you can close the post window and keep working as long as Content Manager stays open; the browser asks before you close it. (commit c3c1407)
 
 - **2026-12-24** — Videos over 300MB can go to Instagram: when you schedule one, the Instagram copy is compressed first (this can take a few minutes; a note says so, keep the page open) and other platforms still get the original. Upload screens show a note when a video is over Instagram's limit. A video that can't be compressed (over 1GB, or HDR) now fails with a plain reason when you schedule it, instead of failing later at publish time. Needs migration 044 run in Supabase to remember compressed copies between tries. (commit 59bf06e)
 
