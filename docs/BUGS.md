@@ -140,7 +140,7 @@ Every Open item below was checked against the code on 2026-12-21. "Limitation" m
 ## 2. Fixed bugs (newest first)
 
 ### B-060: Instagram Reel failed to publish because the video was over 300MB
-- **Status:** Fixed 2026-12-24
+- **Status:** Fixed 2026-12-24 (commit 59bf06e)
 - **Symptom:** A scheduled Feijoa Instagram post was accepted when it was scheduled, then failed at publish time. The video was 396MB.
 - **Cause:** Meta's Instagram API refuses a Reel (or feed/carousel video) over 300MB and a Story video over 100MB. The app sent the original file to every platform, and Zernio's automatic compression doesn't cover Reels or carousel videos over 300MB ("fails unless you prepare it first"). Zernio's v1 `/v1/media/prepare` can't help: it refuses files over 200MB.
 - **Fix:** `/api/late/schedule-post` now runs `prepareInstagramCopies` (`src/lib/zernio/mediaPreparation.ts`) first: an Instagram video over 280MB (Story 90MB) is compressed by Zernio v2 (`POST /v2/media/preparations`, polled with `GET /v2/jobs/{id}`), and only the Instagram account gets the compressed file (`customMedia`). Long encodes and rate limits answer 202 and the browser re-sends (`src/lib/schedulePostClient.ts`). Results are cached in `zernio_media_preparations` (migration 044). Files that can't go (over 1GB, HDR over 300MB, still too big) fail the Instagram account with a plain reason. Upload screens show a note when a video is over the limit (`InstagramVideoSizeNotice`). Decision D-038.
