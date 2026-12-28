@@ -117,7 +117,7 @@ flowchart LR
 | Area | Files |
 |---|---|
 | Supabase + auth | `supabaseServer.ts`, `supabaseClient.ts`, `authHelpers.ts`, `portalAuth.ts`, `portalMembers.ts`, `approvalSessions.ts`, `ingestAuth.ts`, `cronAuth.ts`, `authedFetch.ts` |
-| Zernio | `zernio/api.ts` (client + comments/accounts/automations/webhooks; `zernioV2` for the one v2 call), `zernio/webhook.ts`, `zernio/mediaPreparation.ts` + `mediaPreparationStore.ts` (compress Instagram's copy of big videos), `lateReschedule.ts`, `lateMedia.ts`, `socialAccounts.ts`, `targetPlatforms.ts`, `platformLimits.ts`, `instagramVideoLimits.ts`, `schedulePostClient.ts` |
+| Zernio | `zernio/api.ts` (client + comments/accounts/automations/webhooks; `zernioV2` for the one v2 call), `zernio/webhook.ts`, `zernio/mediaPreparation.ts` + `mediaPreparationStore.ts` (compress Instagram's copy of big videos), `lateReschedule.ts`, `lateMedia.ts`, `socialAccounts.ts`, `targetPlatforms.ts`, `platformLimits.ts`, `instagramVideoLimits.ts`, `schedulePostClient.ts`, `openPostSync.ts` (open post window follows the calendar) |
 | AI writing | `aiModel.ts`, `openaiParams.ts`, `brandVoice.ts`, `calendarVoice.ts`, `captionPlaybook.ts`, `captionFeedback.ts`, `candidateCaption.ts`, `captionStream.ts`, `hookScore.ts`, `hookFormulas.ts`, `captionLint.ts`, `humanizer/`, `websiteAnalysis.ts`, `ai-utils.ts`, `ai-monitoring.ts` |
 | Content Agent | `autopilot-engine.ts` (`generateContentPlan`, `regenerateCaption`), `autopilot-agent/` (loop, tools, context, briefs), `autopilot-gapfill.ts`, `preference-engine.ts` |
 | Analytics + reports | `analytics/` (`store.ts` snapshot + `getPerformancePrompt`, `insights.ts`, `audience.ts`, `audienceFacts.ts`, `visuals.ts`, `reports.ts`, `zernio.ts`) |

@@ -30,6 +30,7 @@ import { InstagramFeedPreview, buildFeedPreviewItems } from '@/components/Instag
 import { LiveChangeToasts, type LiveChangeToast } from '@/components/post-history/LiveChangeToasts';
 import { actorText } from '@/components/post-history/PostHistory';
 import { postToSchedule } from '@/lib/schedulePostClient';
+import { syncOpenPost } from '@/lib/openPostSync';
 
 // Platforms that reject posts without a photo or video (text-only posts can't go there)
 const MEDIA_REQUIRED_PLATFORMS = ['instagram', 'tiktok', 'youtube'];
@@ -2685,12 +2686,7 @@ export default function CalendarPage() {
     if (!postDetailModal) return;
     const fresh = Object.values(scheduledPosts).flat().find(p => p.id === postDetailModal.id);
     if (!fresh) return;
-    if (
-      fresh.late_status !== postDetailModal.late_status ||
-      (fresh.platforms_scheduled ?? []).join() !== (postDetailModal.platforms_scheduled ?? []).join()
-    ) {
-      setPostDetailModal(prev => prev ? { ...prev, late_status: fresh.late_status ?? null, late_post_id: fresh.late_post_id ?? null, platforms_scheduled: fresh.platforms_scheduled } : prev);
-    }
+    setPostDetailModal(prev => (prev && prev.id === fresh.id ? syncOpenPost(prev, fresh) : prev));
   }, [scheduledPosts, postDetailModal]);
 
   // Save the board background on the client so the client portal shows the same one.

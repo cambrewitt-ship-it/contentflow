@@ -10,7 +10,7 @@ This file lists known problems and past bugs. For each one it records what peopl
 - **Fixing a bug?** Add or update an entry in the same change (same commit) as the fix. Fill in all five fields and give the real cause. If nobody knows the cause, write "Cause: not recorded".
 - **Fixed something listed under Open?** Move the entry to "Fixed bugs", keep its number, and set the Status to `Fixed YYYY-MM-DD (commit abc1234)`.
 - **Changing code in a fragile area** (see the table at the end)? Read the matching entries and their "Don't re-break" lines before you start.
-- Numbers never change. A new entry takes the next free number: **B-063**.
+- Numbers never change. A new entry takes the next free number: **B-064**.
 - "Zernio" and "LATE" mean the same posting service (see CLAUDE.md). The code still says LATE.
 
 Template:
@@ -138,6 +138,13 @@ Every Open item below was checked against the code on 2026-12-21. "Limitation" m
 ---
 
 ## 2. Fixed bugs (newest first)
+
+### B-063: Calendar crashes after opening a post you've just created
+- **Status:** Fixed 2026-12-29
+- **Symptom:** On the calendar, someone created a post, clicked its new card, then clicked inside the post window, and the whole page was replaced by an error. Before the crash the page was already re-rendering non-stop (slow, hot laptop). Sentry issue JAVASCRIPT-NEXTJS-42 ("Maximum update depth exceeded", minified React error #185), first seen 2026-12-17; its session replay shows these steps.
+- **Cause:** The effect in `calendar/page.tsx` that keeps an open post window in step with the calendar compared `late_status` with `!==` but saved it as `?? null`. `POST /api/calendar/scheduled` returns a new post without `late_status`, so the check was `undefined !== null`, true every time, and each pass set state again. React only stopped it once a dialog opened from the post window. Reloading the calendar gave the post a real `null`, which hid the bug.
+- **Fix:** The comparison moved to `syncOpenPost` in `src/lib/openPostSync.ts`, which treats missing and `null` as the same and returns the same object when nothing changed. Test: `src/lib/openPostSync.test.ts`.
+- **Don't re-break:** An effect that sets the state it depends on must compare the value it would store, and must keep the same object when nothing changed. Posts added to the calendar in the browser can lack fields the calendar API returns.
 
 ### B-062: Scheduling a big video failed with "Media upload failed … (error 504)"
 - **Status:** Fixed 2026-12-24 (commit c3c1407)
